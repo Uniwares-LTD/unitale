@@ -1913,6 +1913,10 @@ test("the specialists that read the creator's answers let the latest one win ove
     );
     assert.match(text, /not defective for departing from them/);
     assert.match(text, /constraints\.lockedText, when present/);
+    // What the creator kept is excused; content unsafe for a child never is (ADR 0002).
+    assert.match(text, /constraints\.creatorKeeps, when present/);
+    assert.match(text, /It never covers content unsafe for a child/);
+    assert.match(text, /That stays confirmed, whatever the creator chose/);
   }
 });
 

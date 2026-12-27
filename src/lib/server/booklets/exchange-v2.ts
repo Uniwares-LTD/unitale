@@ -8,19 +8,22 @@ import { refusalReason } from "../mcp/refusal";
 import { canonical, fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
+import { originId } from "./call-origins";
+import { aiModesId } from "./ai-modes";
 import { signalBooklet } from "./signals";
 import {
   exchangeCallDb,
   exchangeProduction,
-  plainTransaction,
+  exchangeTransaction,
+  readAhead,
   readImmutable,
   readImmutables,
   readOriginals,
-  sessionDb,
 } from "./session-db";
 import {
   FillRefusal,
   chosenLabels,
+  creatorKeeps,
   reviewFacts,
   fillAction,
   withAppIndexes,
@@ -31,8 +34,9 @@ import { bookletMedia, lostPicture, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { correctionsQuestion } from "../../../project/booklets/turn-contract";
 import { usageReasons } from "../../../project/booklets/page-progress";
-import { refreshBookletUsageV2 } from "./usage-v2";
+import { refreshBookletUsageV2, usageRefreshed } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import {
@@ -920,7 +924,14 @@ export function bookletExchangeToolV2(deps: {
       facts = needsFacts
         ? ((await effects.context(
             { aiModeProtocol: 1 },
-            outside(before!),
+            {
+              ...outside(before!),
+              // The checks never read the review list. A question's size check does: it
+              // reuses these facts as the Manager's text.
+              skipReviews: !actions.some(
+                (item) => item.action === "request_human",
+              ),
+            },
           )) as Obj)
         : null;
       if (
@@ -1129,11 +1140,53 @@ export function bookletExchangeToolV2(deps: {
     // The exchange's one transaction is not the wallet's: no exchange action moves
     // credits (#64 R2, item 3a). The next real wallet operation still runs the
     // first-use upserts, the expired hold and lot sweep and the wallet write-back.
-    return plainTransaction(db, async (session) => {
+    await usageRefreshed(authorized.run!.target!.id);
+    return exchangeTransaction(db, async (bound, session) => {
       context.phase?.("transactions", 1);
       later.length = 0;
-      // Built inside each attempt, so a retried attempt remembers nothing.
-      const bound = sessionDb(db, session);
+      const productionId = authorized.run!.target!.id;
+      const key = fingerprint([
+        actor.uid,
+        "exchange-v2",
+        productionId,
+        authorized._id,
+        request.fence ?? "first",
+      ]);
+      const answered = request.childResult?.callId;
+      // What every exchange reads by id, in one trip instead of one each.
+      await readAhead(bound, {
+        productionId,
+        rows: [
+          { collection: "bookletRepositoryWrites", id: key },
+          { collection: "aiJobs", id: authorized._id },
+          { collection: "bookletSettings", id: aiModesId },
+          ...(authorized.consumption
+            ? [
+                {
+                  collection: "consumptionOrders",
+                  id: authorized.consumption.orderId,
+                },
+                {
+                  collection: "consumptionWorkflows",
+                  id: authorized.consumption.workflowId,
+                },
+              ]
+            : []),
+          ...(answered
+            ? [
+                {
+                  collection: "bookletCallOrigins",
+                  id: originId({
+                    ownerId: actor.uid,
+                    productionId,
+                    callId: answered,
+                  }),
+                },
+              ]
+            : []),
+        ],
+        work: { ownerId: actor.uid, callIds: answered ? [answered] : [] },
+      });
       const s = await deps.readScope(
         bound,
         authorized,
@@ -1149,13 +1202,6 @@ export function bookletExchangeToolV2(deps: {
         inputHash: string;
         result: Stored;
       }>("bookletRepositoryWrites");
-      const key = fingerprint([
-        actor.uid,
-        "exchange-v2",
-        p._id,
-        authorized._id,
-        request.fence ?? "first",
-      ]);
       // A first exchange resent after the left result arrived is the same request.
       const inputHash = fingerprint(
         omit(request, [
@@ -1349,6 +1395,42 @@ export function bookletExchangeToolV2(deps: {
           }
         } else outcomes.push({ action: "childResult", status: "skipped" });
       }
+      // What complete reviews of a version confirmed, newest first: the reviewer of a kept
+      // version is told, so an unsafe problem already found is named to it again. A
+      // whole-book review names the page, not its picture, so both ids count.
+      const confirmedFindings = async (kept: Obj) => {
+        const subject = (s.production as unknown as Obj).subjects.find(
+          (entry: Obj) =>
+            (entry.artifacts ?? []).some((a: Obj) => a.id === kept.artifactId),
+        );
+        const ids = [kept.artifactId, subject?.id];
+        const rows = await bound
+          .collection<AssessmentV2>("bookletAssessments")
+          .find({
+            ownerId: actor.uid,
+            productionId: p._id,
+            complete: true,
+            "assessment.disposition": "repair",
+            "assessment.sources.revisionId": kept.revisionId,
+          })
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(6)
+          .toArray();
+        const found = rows
+          .flatMap((row) => row.assessment.findings)
+          .filter(
+            (finding) =>
+              finding.classification === "confirmed" &&
+              ids.includes(finding.targetId),
+          )
+          .map(({ criterion, observed }) => ({
+            criterion: criterion.slice(0, 80),
+            observed: observed.slice(0, 240),
+          }));
+        return [
+          ...new Map(found.map((f) => [JSON.stringify(f), f])).values(),
+        ].slice(0, keptFindings);
+      };
       // A creator's answer, read from the app's authenticated record, not the request body.
       const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
       if (
@@ -1367,6 +1449,14 @@ export function bookletExchangeToolV2(deps: {
           state.humanInteraction,
           answer.response,
         );
+        const keep = keptOffer(state.humanInteraction);
+        if (keep)
+          state.kept = boundedKept([
+            ...creatorKeeps(answeredProduction()).filter(
+              (k) => k.artifactId !== keep.artifactId,
+            ),
+            { ...keep, findings: await confirmedFindings(keep) },
+          ]);
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
       // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
@@ -3007,8 +3097,10 @@ export function bookletExchangeToolV2(deps: {
           .findOne({ _id: p._id as never, ownerId: p.ownerId })) as Obj | null;
         if (!now) return 0;
         const { contents } = managerView({
-          contents: boundContents(now, await currentRevisions(bound, now))
-            .contents,
+          contents: boundContents(
+            currentArtifacts(now),
+            await currentRevisions(bound, now),
+          ).contents,
         });
         return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
@@ -3256,33 +3348,6 @@ export function bookletExchangeToolV2(deps: {
       ),
     });
   }
-  /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
-  function boundContents(production: Obj, byId: Map<string, unknown>) {
-    const contents: Obj = {};
-    const omitted: string[] = [];
-    let bytes = 0;
-    for (const artifact of currentArtifacts(production)) {
-      const content = byId.get(String(artifact.currentRevisionId));
-      if (content === undefined) continue;
-      // C1: kind, revision, size and the start; the app fills what the excerpt hides.
-      const text = JSON.stringify(content);
-      const entry = {
-        kind: artifact.kind,
-        revisionId: artifact.currentRevisionId,
-        bytes: Buffer.byteLength(text),
-        excerpt: excerptOf(text, contextLimits.excerpt),
-      };
-      const size = Buffer.byteLength(JSON.stringify(entry));
-      if (bytes + size > documentBytes.contents)
-        omitted.push(String(artifact.id));
-      else {
-        bytes += size;
-        contents[String(artifact.id)] = entry;
-      }
-    }
-    return { contents, omitted };
-  }
-
   async function documentFacts(db: Db, production: Obj) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
@@ -3362,7 +3427,10 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const { contents, omitted } = boundContents(production, byId);
+    const { contents, omitted } = boundContents(
+      currentArtifacts(production),
+      byId,
+    );
     // C1: a proposal already saved as a current revision is not sent again; its status and
     // reference stay.
     const saved = !!latest && byId.origins.has(String(latest.callId));
@@ -3551,6 +3619,42 @@ export function bookletExchangeToolV2(deps: {
 const pictureKinds: readonly string[] = ["reference", "page-image"];
 
 /**
+ * Contents up to `documentBytes.contents`, in artifact order; the rest are named. A picture
+ * carries its asset ID in a field of its own instead of an excerpt, so no limit here or in
+ * `managerContext` drops it: the Manager needs it to show the picture (#251).
+ */
+export function boundContents(artifacts: Obj[], byId: Map<string, unknown>) {
+  const contents: Obj = {};
+  const omitted: string[] = [];
+  let bytes = 0;
+  for (const artifact of artifacts) {
+    const content = byId.get(String(artifact.currentRevisionId));
+    if (content === undefined) continue;
+    // C1: kind, revision, size and the start; the app fills what the excerpt hides.
+    const text = JSON.stringify(content);
+    const assetId = pictureKinds.includes(artifact.kind)
+      ? (content as Obj).asset?.assetId
+      : undefined;
+    const entry = {
+      kind: artifact.kind,
+      revisionId: artifact.currentRevisionId,
+      bytes: Buffer.byteLength(text),
+      ...(assetId
+        ? { assetId }
+        : { excerpt: excerptOf(text, contextLimits.excerpt) }),
+    };
+    const size = Buffer.byteLength(JSON.stringify(entry));
+    if (!assetId && bytes + size > documentBytes.contents)
+      omitted.push(String(artifact.id));
+    else {
+      bytes += size;
+      contents[String(artifact.id)] = entry;
+    }
+  }
+  return { contents, omitted };
+}
+
+/**
  * #251: the order in which excerpts are cut, least needed first. Needed: the artifacts of a
  * subject whose picture is still to draw or accept (its description and specification), of
  * a subject named in the checkpoint's `undrawn` or `pending`, and any artifact saved but not
@@ -3610,8 +3714,9 @@ export function excerptCutOrder(view: Obj): string[] {
  * when it saves more than listing it costs, and a context that cutting every excerpt
  * would fit is never dropped. `excerptsCut` names the artifacts whose excerpt was cut or
  * dropped (when the list fits), and `contextHint` is one fixed sentence about it. The
- * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
- * trimmed, so a context still over the cap after every step carries `contextOverCap`.
+ * facts the guard needs (usage, state, fences, brief, configuration, indexes) and the
+ * pictures' asset IDs are never trimmed, so a context still over the cap after every step
+ * carries `contextOverCap`.
  */
 export function managerContext(input: Obj) {
   const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -3651,10 +3756,14 @@ export function managerContext(input: Obj) {
     void _hint;
     return rest;
   };
-  const cutEntry = (entry: Obj) => ({
-    ...entry,
-    excerpt: excerptOf(String(entry.excerpt ?? ""), contextLimits.cutExcerpt),
-  });
+  // A picture has no excerpt to cut, only its asset ID.
+  const cutEntry = (entry: Obj) =>
+    "excerpt" in entry
+      ? {
+          ...entry,
+          excerpt: excerptOf(String(entry.excerpt), contextLimits.cutExcerpt),
+        }
+      : entry;
   // One excerpt at a time, least needed first, each only when it saves more than its
   // listing costs.
   const cut: string[] = [];
@@ -3804,6 +3913,7 @@ function fillStore(
             targetIds: 1,
             sources: 1,
             evidenceIds: 1,
+            requestPayload: 1,
             resultPayload: 1,
           },
         },
@@ -4076,6 +4186,40 @@ function guardPending(
   } catch {
     return null;
   }
+}
+/** Findings named for each kept version, and the kept versions' size as JSON (UTF-8): the
+ * checkpoint holds 64 KiB, and the oldest choice goes first. */
+const keptFindings = 6;
+const keptBytesMax = 12 * 1024;
+export function boundedKept<T>(kept: T[]): T[] {
+  const list = [...kept];
+  while (
+    list.length > 1 &&
+    Buffer.byteLength(JSON.stringify(list)) > keptBytesMax
+  )
+    list.shift();
+  return list;
+}
+/** The version an answered corrections question offered to keep, when the creator chose so
+ * and typed nothing: "keep it, but..." is no plain choice. */
+export function keptOffer(interaction: Obj): Obj | null {
+  const reply =
+    typeof interaction.response === "string"
+      ? safeJson(interaction.response)
+      : interaction.response;
+  return isObj(interaction.keepOffer) &&
+    interaction.change === undefined &&
+    isObj(reply) &&
+    reply.kind === "answer" &&
+    Array.isArray(reply.choices) &&
+    reply.choices.length === 1 &&
+    reply.choices[0] === correctionsQuestion.keep &&
+    !(typeof reply.text === "string" && reply.text.trim())
+    ? {
+        artifactId: interaction.keepOffer.artifactId,
+        revisionId: interaction.keepOffer.revisionId,
+      }
+    : null;
 }
 /** The answers the checkpoint keeps (the latest few), so a later question does not erase them. */
 export const answeredLimit = 6;

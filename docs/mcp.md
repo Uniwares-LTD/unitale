@@ -580,8 +580,8 @@ Unchanged revalidation may retain an older body's review: `reviewedRevisionId`
 identifies that body, while Manager decides whether replacement context needs review.
 Identical content alone cannot borrow another revision's assessment. Context also
 lists the indexed subjects as `index` (ID, kind, label, page role and each artifact's
-ID, kind and current/accepted revision IDs, within 8 KiB; `indexComplete` is false
-when it is cut short), so the Manager sees an artifact it indexed before any revision
+ID, kind and current/accepted revision IDs, within 8 KiB as the Manager is shown them,
+without the revision IDs; `indexComplete` is false when it is cut short), so the Manager sees an artifact it indexed before any revision
 exists and need not re-read the production to recall it. When context
 reports an already completed production, native Manager facts/gate/finish return its
 committed outcome without another reasoning call; checkpoint intent alone cannot do so.
@@ -714,7 +714,10 @@ while the stored retry policy for its category allows, and a retry is a new regi
 with a new callId; a failed earlier attempt needs no correction metadata. The app decides what
 is a retry (staging 2026-12-21): the same request as failed, retryable work is its retry, and
 `retryOf` is stored as that work's callId whatever the Manager sent; a changed request is new
-work, with `retryOf` dropped. Context `work[]` rows name their retry in `retriedAs`. Context `work[]`
+work, with `retryOf` dropped. When `retryOf` names failed text work that returned a result, and
+the request differs from it only in `sources`, the exchange uses that work's own sources if all
+are still current: the Manager is not shown them (#251). Context `work[]` rows name their retry
+in `retriedAs`. Context `work[]`
 rows and the reconcile summary both carry `failureReason`. A specialist that only asked for
 input made nothing and is stored as `partial`; its context `work[]` row carries
 `needs_input: {proposals: 0, limitations}` (three reasons of at most 200 characters), so the
@@ -722,7 +725,11 @@ Manager still knows it may send that work again after the creator's answer, when
 `latest.result` is gone (#251). Any other `partial` row with items that made nothing names
 them in `unmade`: their `targetIds`, `status` and `limitations` (`needs_input`) or
 `failureReason` (`failed`), at most 200 characters each and about 600 together. A target
-leaves `unmade` once it has a newer version or a newer result. The same request sent again
+leaves `unmade` once it has a newer version or a newer result. A `failed` item of text work
+that has no version yet also carries `recovery`, "Send only this item again as new work", because a `partial` row has no retry
+and the item has no result to correct (#251, staging 2026-12-27). The app takes it as a first
+attempt, without correction metadata, while the item has failed beside a made one no more often
+than `retryPolicy` allows; after that `recovery` is left out and the request is refused. The same request sent again
 unchanged is still refused, and the refusal says to ask the creator, not to read a result.
 Story, art and review
 requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an
@@ -938,7 +945,7 @@ imported.
   have an accepted one) when
   there are any (`staleness-v2.ts`, staging 2026-12-21; while any is listed, a dispatch that
   neither targets such work nor reviews one artifact is refused naming the one revision to send
-  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); once the manifest is accepted and its review covers the whole book, `acceptNext` names the one such artifact to review next, and another whole-book review is refused with that same text, or, when that artifact's passing review already waits in `acceptanceReview`, with the instruction to accept it; once every artifact and the manifest are accepted and fully reviewed with no open change, `completeNext` tells the Manager to call `complete` (Book A, 2026-12-23); when the story lock holds an accepted current manuscript, reviews carry `constraints.lockedText` (with that manuscript revision added to `sources` when a reviewed target cites it) and `reviewNext` offers one fresh re-review of an unaccepted `page-spec` whose newest complete review returned `repair` without it (Book C, #251); a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; a target whose own item only asked for input counts as not made, though a sibling item of the same call was; omission lists (`indexOmitted`, `contentsOmitted`,
+  next, and `reviseNext`, built over the whole book, carries that same text before anything is chosen, run 23194c5f); `unaccepted` lists, over the whole book (16 shown, `unacceptedOmitted` counting the rest), each saved artifact whose current revision is not accepted, with `reason` `never-accepted` or `newer-revision`, so the Manager reviews and accepts it before `complete` (#251, Book A: a null `acceptanceReview` was read as the manifest's); once the manifest is accepted and its review covers the whole book, `acceptNext` names the one such artifact to review next, and another whole-book review is refused with that same text, or, when that artifact's passing review already waits in `acceptanceReview`, with the instruction to accept it; once every artifact and the manifest are accepted and fully reviewed with no open change, `completeNext` tells the Manager to call `complete` (Book A, 2026-12-23); when the story lock holds an accepted current manuscript, reviews carry `constraints.lockedText` (with that manuscript revision added to `sources` when a reviewed target cites it, or is a `page-spec` that cites the current layout) and `reviewNext` offers one fresh re-review of an unaccepted `page-spec` whose newest complete review returned `repair` without it (Book C, #251); a text or `page-spec` review that a newer complete pass of the same content answered is left out of the Manager's `assessments` and counted in `assessmentsOmitted` (run ba77ae4b); picture reviews all stay; a locked stage still lets such text work be reviewed, corrected and accepted even when saved before the lock (pictures pass only with a revision made since the lock), and refuses accepted work; a target whose own item only asked for input counts as not made, though a sibling item of the same call was; omission lists (`indexOmitted`, `contentsOmitted`,
   `workOmitted`, `assessmentsOmitted`, `correctionsOmitted`) replace the `*Complete`
   flags; a `standIn` `latest` after a refusal is marked. The app fills the identities the
   Manager used to copy (`fills-v2.ts`: sources and targets from an `artifactId`, item IDs,
@@ -948,7 +955,8 @@ imported.
   subject indexed the item stays as sent), then runs its checks; a refusal starts with what resolves it, in
   100 characters. The paragraphs below describe the same context in 0.4.0's terms where
   they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
-  (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
+  (the size of the revision's JSON, and its first 1 KiB cut on a character); a picture
+  carries `assetId` instead of `excerpt`, and no limit drops it (#251); the full
   text is read with `read_document` (`{kind: "revision", id}`). `latest` keeps only
   `{callId, service, operation, status, saved: true}` once a revision names that work as its
   producer; an unsaved result is sent as before. The context stays under 24 KiB of JSON
@@ -1134,6 +1142,23 @@ measures a plain exchange in `booklet-exchange.test.ts`: one index action, every
 of the call including the page signal and the usage read after the reply, 24 commands
 against a limit of 30. Staging's last measure (`r3-fix1-1`,
 0.4.0, before the one-package work) was a median 40 commands at 45 ms each.
+
+**Trips, not only commands (issue 271, December 2026).** A transaction runs one command at
+a time, so each one waits for a whole trip to the database. On staging the transaction took
+1.3 s of an exchange's 2.35 s (733 calls, 20 to 25 December). The exchange now:
+
+- reads the rows it knows it needs by id in one `$lookup` command when its transaction
+  opens (`readAhead` in `session-db.ts`), and answers a later `findOne` that names one of
+  them from that row, after checking the rest of its filter on it. A filter it cannot
+  check is asked of the database;
+- sends the records it only adds (revisions, assessments, acceptances, call origins and
+  its receipt) in one `bulkWrite` before the commit, or before anything reads those
+  collections (`exchangeTransaction`). This needs MongoDB 8.0;
+- waits up to one second for the production's running usage refresh, whose write would
+  otherwise make the database refuse the transaction and run all of it again.
+
+In the whole-book test (Fake specialists, one book) the exchanges' transactions sent 2,127
+commands instead of 4,585, and the compose exchange 62 instead of 82.
 
 The remaining repeats are deliberate. The context read before the transaction and the
 facts after commit run outside it, so the transaction reads its records again under its

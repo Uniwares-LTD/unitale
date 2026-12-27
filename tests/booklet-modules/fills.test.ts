@@ -2424,6 +2424,62 @@ test("a service writing an artifact index lacks gets the app's index just before
   ]);
 });
 
+test("a whole-book review without a page list gets it indexed and saved just before it", () => {
+  const book = (
+    artifacts: { id: string; kind: string; currentRevisionId?: string }[],
+  ) => [{ id: "book", kind: "book", artifacts }];
+  const review = {
+    action: "service",
+    service: "quality-reviewer",
+    operation: "whole_book",
+    items: [{ input: { pageIds: ["page-1"] } }],
+  };
+  const index = {
+    action: "index",
+    subjects: [],
+    artifacts: [
+      {
+        subjectId: "book",
+        artifactId: "book-manifest",
+        kind: "book-manifest",
+      },
+    ],
+  };
+  const save = {
+    action: "save_revision",
+    artifactId: "book-manifest",
+    content: { kind: "book-manifest" },
+  };
+  assert.deepEqual(withAppIndexes(book([]), [review]), [
+    { item: index, origin: null },
+    { item: save, origin: null },
+    { item: review, origin: 0 },
+  ]);
+  // Saved already, or saved earlier in the decision: the Manager's own actions stand.
+  const list = { id: "list", kind: "book-manifest" };
+  assert.equal(
+    withAppIndexes(book([{ ...list, currentRevisionId: "r1" }]), [review])
+      .length,
+    1,
+  );
+  assert.equal(withAppIndexes(book([]), [index, save, review]).length, 3);
+  // Listed but never saved, as after a refused save: only the save is added.
+  assert.deepEqual(withAppIndexes(book([list]), [review]), [
+    { item: { ...save, artifactId: "list" }, origin: null },
+    { item: review, origin: 0 },
+  ]);
+  assert.deepEqual(withAppIndexes(book([]), [index, review]), [
+    { item: index, origin: 0 },
+    { item: save, origin: null },
+    { item: review, origin: 1 },
+  ]);
+  // Any other review adds nothing.
+  assert.equal(
+    withAppIndexes(book([]), [{ ...review, operation: "image" }]).length,
+    1,
+  );
+});
+
 test("G: a manifest's pages follow the layout's order with the cover first, and its sources fill each assetId", async () => {
   const pictureOf = (n: string) => ({
     kind: "page-image",
@@ -2682,6 +2738,62 @@ test("a cover is drawn beside the references of the characters its specification
     "asset-char-nour",
     "asset-char-hazel",
   ]);
+});
+
+test("manuscript:write is not given a character an earlier change took out of the book", async () => {
+  const roster = revision("rev-roster-less", "book-roster", "book", {
+    kind: "roster",
+    subjectIds: ["nour"],
+  });
+  rows.push(roster);
+  try {
+    const dog = artifact(
+      "char-dog-description",
+      "description",
+      "rev-nour-desc",
+    );
+    const write = await fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "ms-write-less",
+        operation: "write",
+        items: [{ targetId: "book" }],
+      },
+      Object.assign(store(), {
+        production: {
+          ...production,
+          subjects: [
+            ...production.subjects,
+            {
+              id: "book",
+              kind: "book",
+              artifacts: [
+                artifact("book-roster", "roster", "rev-roster-less"),
+                artifact("book-manuscript", "manuscript"),
+              ],
+            },
+            // Taken out: its accepted description stays saved, the roster leaves it out.
+            {
+              id: "dog",
+              kind: "character",
+              label: "Rex",
+              artifacts: [
+                { ...dog, acceptedRevisionId: dog.currentRevisionId },
+              ],
+            },
+            // Added and not described yet: no roster can list it.
+            { id: "new-char", kind: "character", label: "Pip", artifacts: [] },
+          ],
+        },
+      }),
+    );
+    const ids = write.items[0].input.existingSubjects.map((s: any) => s.id);
+    assert.ok(!ids.includes("dog"));
+    assert.ok(ids.includes("nour") && ids.includes("new-char"));
+  } finally {
+    rows.splice(rows.indexOf(roster), 1);
+  }
 });
 
 test("manuscript:write receives existing descriptions as input (never sources) and reconcile_characters adds manuscript", async () => {
@@ -3954,6 +4066,103 @@ test("a chosen option reaches the specialists as the words the creator chose", (
   );
 });
 
+test("a review is told what the creator kept: their own plain choice, for the version still current (#251, decision 3)", async () => {
+  const { creatorKeeps, reviewFacts, creatorFacts } =
+    await import("../../src/lib/server/booklets/fills-v2");
+  const { keptOffer } =
+    await import("../../src/lib/server/booklets/exchange-v2");
+  const { consumeSuccess } =
+    await import("../../src/lib/server/booklets/guard-v2");
+  const page = { artifactId: "page-3-spec", revisionId: "rev-p3-1" };
+  const ask = (parts: any[], question: any = {}) =>
+    consumeSuccess(
+      {},
+      "request_human",
+      {
+        turn: {
+          version: 1,
+          parts: [
+            ...parts,
+            {
+              type: "question",
+              id: "corrections",
+              kind: "single",
+              prompt: "Keep it?",
+              options: [{ id: "keep" }, { id: "change" }],
+              freeText: true,
+              ...question,
+            },
+          ],
+        },
+      },
+      { requestId: "ask-1" },
+      {},
+    ).humanInteraction as any;
+  const shown = [{ type: "overview", target: page }];
+  assert.deepEqual(ask(shown).keepOffer, page);
+  // Nothing shown, two versions shown, another question, or no "keep" offered: nothing to keep.
+  assert.equal(ask([]).keepOffer, undefined);
+  assert.equal(
+    ask([
+      ...shown,
+      { type: "overview", target: { ...page, revisionId: "rev-p3-2" } },
+    ]).keepOffer,
+    undefined,
+  );
+  assert.equal(ask(shown, { id: "story" }).keepOffer, undefined);
+  assert.equal(
+    ask(shown, { options: [{ id: "a" }, { id: "b" }] }).keepOffer,
+    undefined,
+  );
+
+  const reply = (choices: string[], text = "") =>
+    JSON.stringify({ version: 1, kind: "answer", choices, text });
+  const answered = (response: unknown, extra: any = {}) =>
+    keptOffer({ ...ask(shown), response, ...extra });
+  assert.deepEqual(answered(reply(["keep"])), page);
+  assert.equal(answered(reply(["change"])), null);
+  assert.equal(answered(reply(["keep"], "but a red hat")), null);
+  assert.equal(answered("keep"), null);
+  assert.equal(answered(undefined), null);
+  assert.equal(
+    answered(reply(["keep"]), { change: { category: "page", subjects: [] } }),
+    null,
+  );
+
+  const at = (currentRevisionId: string, kept: unknown) => ({
+    ...production,
+    checkpoint: { kept },
+    subjects: [
+      {
+        id: "page-3",
+        kind: "page",
+        artifacts: [{ id: "page-3-spec", currentRevisionId }],
+      },
+    ],
+  });
+  const kept = [{ ...page, findings: [] }];
+  assert.deepEqual(reviewFacts(at("rev-p3-1", kept)).creatorKeeps, kept);
+  // A newer version ends the choice; the makers of new work are never told of it.
+  assert.deepEqual(creatorKeeps(at("rev-p3-2", kept)), []);
+  assert.equal("creatorKeeps" in reviewFacts(at("rev-p3-2", kept)), false);
+  assert.equal("creatorKeeps" in creatorFacts(at("rev-p3-1", kept)), false);
+  assert.deepEqual(creatorKeeps(at("rev-p3-1", "forged")), []);
+
+  // The Manager cannot claim one.
+  const review = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "r-keep",
+      operation: "text",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+      constraints: { creatorKeeps: kept },
+    },
+    store(),
+  );
+  assert.equal(review.constraints.creatorKeeps, undefined);
+});
+
 test("reviews carry lockedText only when the story lock holds an accepted current manuscript (#251, Book C)", async () => {
   const { lockedManuscript, reviewFacts } =
     await import("../../src/lib/server/booklets/fills-v2");
@@ -4383,4 +4592,66 @@ test("a cast refused for a new name is made afresh next, a correction never (#25
   } finally {
     reviews.pop();
   }
+});
+
+test("#251: a retry of the same request reads the failed call's sources, whatever the Manager lists", async () => {
+  // Local run 2026-12-27: a page composition timed out, and its retry was refused seven
+  // times because the Manager, never shown the failed call's sources, listed others.
+  const compose = (change: any = {}) => ({
+    service: "page-composer",
+    callId: "compose-2",
+    operation: "compose",
+    items: [{ targetIds: ["page-1"], input: { pageIds: ["page-1"] } }],
+    sources: ["char-nour-description", "book-style"],
+    registration: { retryOf: "compose-1" },
+    ...change,
+  });
+  const first = await fillAction(
+    "service",
+    compose({
+      callId: "compose-1",
+      sources: ["book-layout"],
+      registration: undefined,
+    }),
+    store(),
+  );
+  const failed = {
+    callId: "compose-1",
+    service: "page-composer",
+    operation: "compose",
+    status: "failed",
+    targetIds: first.registration.targets,
+    sources: first.sources,
+    requestPayload: first,
+    resultPayload: { status: "failed" },
+  };
+  const sourcesOf = async (change: any = {}, row: any = {}) =>
+    (
+      await fillAction(
+        "service",
+        compose(change),
+        store([{ ...failed, ...row }]),
+      )
+    ).sources;
+  assert.deepEqual(await sourcesOf(), failed.sources);
+  assert.deepEqual(await sourcesOf({ sources: undefined }), failed.sources);
+  // Left as sent: other work, a failure without a result, one that did not fail, a
+  // correction, and a source that has a newer version.
+  const sent = await sourcesOf({ registration: undefined });
+  assert.notDeepEqual(sent, failed.sources);
+  const changed = [{ ...compose().items[0], feedback: "Use one panel." }];
+  assert.deepEqual(await sourcesOf({ items: changed }), sent);
+  assert.deepEqual(await sourcesOf({}, { resultPayload: undefined }), sent);
+  assert.deepEqual(await sourcesOf({}, { status: "succeeded" }), sent);
+  assert.deepEqual(
+    await sourcesOf({
+      registration: {
+        retryOf: "compose-1",
+        correction: { family: "llm", findingIds: [] },
+      },
+    }),
+    sent,
+  );
+  const older = [tuple("rev-layout"), tuple("rev-style-0")];
+  assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
 });

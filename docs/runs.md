@@ -165,6 +165,13 @@ waiting on a live event stream. Replay remains necessary for uncertain decision
 submissions; historical paused snapshots cannot replace confirmed termination.
 Bounded terminal node metadata supplies the tracing timeline separately.
 
+A paused Run whose question is already recorded is polled without a stream, because a
+replay would only repeat its history and hold a worker slot. An answer makes the Run
+due at once. On such a poll the worker still submits a reply the owner sent early and
+checks the step limits once. It opens a stream again for two minutes after an answer,
+while a submission is uncertain, once a question expired, while a question's form is
+missing, after a failed attempt, for internal waits, and on one poll in 60 as a safety check.
+
 A followed stream has no total deadline (#64). It ends when Dify finishes or pauses
 the Run, when the Run's detail, read every 5 s, shows that the Run ended or waits at a
 pause, or after a silence. Only the wait for Dify's response and a new Run's identity

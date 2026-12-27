@@ -851,6 +851,179 @@ test("Runs: frozen policies, normalized decisions, media ownership and linked re
       },
     );
     await t.test(
+      "a paused Run waiting for its recorded question is polled without a live stream",
+      async () => {
+        const pending = { status: "pending" };
+        const minutes = (n: number) => new Date(Date.now() + n * 60_000);
+        const cases = [
+          { name: "question", decisions: [pending], streams: 0 },
+          { name: "unrecorded", decisions: [], streams: 1 },
+          {
+            name: "answered",
+            decisions: [{ status: "submitted" }],
+            streams: 1,
+          },
+          {
+            name: "submitting",
+            decisions: [pending, { status: "submitting" }],
+            streams: 1,
+          },
+          {
+            name: "unknown",
+            decisions: [pending, { status: "unknown" }],
+            streams: 1,
+          },
+          {
+            name: "internal",
+            decisions: [{ ...pending, applicationWait: true }],
+            streams: 1,
+          },
+          // Another branch may ask again right after its answer.
+          {
+            name: "sibling",
+            decisions: [
+              pending,
+              { status: "submitted", updatedAt: minutes(-1) },
+            ],
+            streams: 1,
+          },
+          {
+            name: "settled",
+            decisions: [
+              pending,
+              { status: "submitted", updatedAt: minutes(-10) },
+            ],
+            streams: 0,
+          },
+          {
+            name: "expired",
+            decisions: [
+              {
+                ...pending,
+                form: { expiration_time: minutes(-1).getTime() / 1000 },
+              },
+            ],
+            streams: 1,
+          },
+          {
+            name: "resumed",
+            decisions: [pending],
+            saved: "running" as const,
+            streams: 1,
+          },
+          // The failed attempt may have seen the Run move on.
+          {
+            name: "failed",
+            decisions: [pending],
+            failure: "timeout",
+            streams: 1,
+          },
+          {
+            name: "threw",
+            decisions: [pending],
+            detail: { reason: "write failed", at: new Date() },
+            streams: 1,
+          },
+          // A missed event cannot hide a newer question for good.
+          { name: "periodic", decisions: [pending], attempts: 59, streams: 1 },
+          {
+            name: "running",
+            decisions: [pending],
+            provider: "running" as const,
+            streams: 1,
+          },
+        ];
+        for (const item of cases) {
+          const fixture = client.db(`paused_${item.name}`);
+          const uid = `paused-${item.name}`;
+          const clock = new Date();
+          await grantCredits(fixture, uid, "seed", {
+            amount: 10,
+            source: "purchase",
+            reference: uid,
+          });
+          const saved = await createAiJob(
+            fixture,
+            { ...actor, uid },
+            randomUUID(),
+            {
+              ...request,
+              run: { ...request.run, logicalId: fingerprint(uid) },
+            },
+            clock,
+          );
+          const providerId = randomUUID();
+          await aiJobs(fixture).updateOne(
+            { _id: saved._id },
+            {
+              $set: {
+                status: item.saved ?? "paused",
+                runId: providerId,
+                attempts: item.attempts ?? 0,
+                failure: item.failure ?? null,
+                ...(item.detail ? { failureDetail: item.detail } : {}),
+              },
+            },
+          );
+          if (item.decisions.length)
+            await fixture.collection("runDecisions").insertMany(
+              item.decisions.map((d) => ({
+                ...d,
+                uid,
+                logicalId: fingerprint(uid),
+                jobId: saved._id,
+              })),
+            );
+          const status = item.provider ?? ("paused" as const);
+          const value: ProviderExecution = {
+            runId: providerId,
+            workflowId: null,
+            status,
+            outputs: null,
+            usage: {
+              scope: "execution",
+              id: providerId,
+              inputTokens: 1,
+              outputTokens: 1,
+              totalTokens: 2,
+              cost: null,
+              elapsedMs: 1,
+            },
+          };
+          let streams = 0;
+          await processOneAiJob(fixture, {
+            now: () => clock,
+            authorize: async () => true,
+            validateOutput: () => true,
+            provider: () => ({
+              start: async () => {
+                throw new Error("Must not generate again");
+              },
+              stop: async () => ({ kind: "ok", value: undefined }),
+              retrieve: async () => ({ kind: "ok", value }),
+              stream: async () => {
+                streams++;
+                return { kind: "ok", value };
+              },
+            }),
+          });
+          assert.equal(streams, item.streams, item.name);
+          const after = (await aiJobs(fixture).findOne({ _id: saved._id }))!;
+          assert.equal(after.status, status, item.name);
+          assert.equal(after.lease, null, item.name);
+          assert.equal(after.failure, null, item.name);
+          assert.equal(after.failureDetail, undefined, item.name);
+          assert.equal(
+            after.nextAttemptAt.getTime(),
+            // A followed Run that still runs reconnects sooner than a poll.
+            clock.getTime() +
+              (status === "running" ? 2000 : settings.runs.pollSeconds * 1000),
+            item.name,
+          );
+        }
+      },
+    );
+    await t.test(
       "long terminal image retention renews the owned lease and settles once",
       async () => {
         const fixture = client.db("long-retention");

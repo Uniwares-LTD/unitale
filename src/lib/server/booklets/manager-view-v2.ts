@@ -6,6 +6,31 @@ type Obj = Record<string, any>;
 const isObj = (value: unknown): value is Obj =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** One subject as the Manager sees it. The app bounds the index by this size. */
+export function indexView(subject: Obj): Obj {
+  return {
+    id: subject.id,
+    kind: subject.kind,
+    label: subject.label,
+    pageRole: subject.pageRole,
+    artifacts: (subject.artifacts ?? []).map((artifact: Obj) => ({
+      id: artifact.id,
+      kind: artifact.kind,
+      saved: typeof artifact.currentRevisionId === "string",
+      accepted:
+        artifact.acceptedRevisionId == null
+          ? null
+          : artifact.acceptedRevisionId === artifact.currentRevisionId
+            ? "current"
+            : "older",
+      // Made from an older version of these artifacts: revise or revalidate it first.
+      ...(Array.isArray(artifact.madeFromOlder) && artifact.madeFromOlder.length
+        ? { madeFromOlder: artifact.madeFromOlder }
+        : {}),
+    })),
+  };
+}
+
 /**
  * What the Manager reads (#64 P1b). The guard and the fills keep every fact; the Manager
  * sees only what it chooses with: no hashes, bindings, fences or document handles (the app
@@ -36,40 +61,26 @@ export function managerView(context: Obj): Obj {
         artifact.madeFromOlder.length
       )
         older.set(artifact.id, artifact.madeFromOlder);
+  // Newest first, so the rows before one are newer.
+  const reviews: Obj[] = Array.isArray(context.assessments)
+    ? context.assessments
+    : [];
+  const standing = reviews.filter(
+    (row, at) => !answered(row, reviews.slice(0, at)),
+  );
   const view: Obj = {
     productionId: context.productionId,
     version: context.version,
     state: context.state,
     checkpointVersion: context.checkpointVersion,
     cancelled: context.cancelled,
-    checkpoint: checkpointView(context.checkpoint),
+    checkpoint: checkpointView(context.checkpoint, current),
     usage: context.usage,
     ...(context.aiModes ? { aiModes: context.aiModes } : {}),
     stageLocks: context.stageLocks,
     retryPolicy: context.retryPolicy,
     production: context.production,
-    index: index.map((subject) => ({
-      id: subject.id,
-      kind: subject.kind,
-      label: subject.label,
-      pageRole: subject.pageRole,
-      artifacts: (subject.artifacts ?? []).map((artifact: Obj) => ({
-        id: artifact.id,
-        kind: artifact.kind,
-        saved: typeof artifact.currentRevisionId === "string",
-        accepted:
-          artifact.acceptedRevisionId == null
-            ? null
-            : artifact.acceptedRevisionId === artifact.currentRevisionId
-              ? "current"
-              : "older",
-        // Made from an older version of these artifacts: revise or revalidate it first.
-        ...(Array.isArray(artifact.madeFromOlder) &&
-        artifact.madeFromOlder.length
-          ? { madeFromOlder: artifact.madeFromOlder }
-          : {}),
-      })),
-    })),
+    index: index.map(indexView),
     // The revision to send now while work made from older work remains: the refusal any
     // other work would get, told before it is chosen (staging 2026-12-21, run 23194c5f:
     // the Manager paused, taking the style's stage lock to stop its revision).
@@ -112,11 +123,9 @@ export function managerView(context: Obj): Obj {
     contentsOmitted: list(context.contentsOmitted),
     work: (Array.isArray(context.work) ? context.work : []).map(workView),
     workOmitted: count(context.workOmitted),
-    assessments: (Array.isArray(context.assessments)
-      ? context.assessments
-      : []
-    ).map((row: Obj) => assessmentView(row, current)),
-    assessmentsOmitted: count(context.assessmentsOmitted),
+    assessments: standing.map((row) => assessmentView(row, current)),
+    assessmentsOmitted:
+      count(context.assessmentsOmitted) + reviews.length - standing.length,
     corrections: strip(context.corrections ?? []),
     correctionsOmitted: count(context.correctionsOmitted),
     acceptanceReview: strip(context.acceptanceReview ?? null),
@@ -230,13 +239,21 @@ export function strip<T>(value: T): T {
   ) as T;
 }
 
-function checkpointView(checkpoint: unknown) {
+function checkpointView(checkpoint: unknown, current: Map<string, string>) {
   if (!isObj(checkpoint)) return {};
   // K11: a picture queue is the app's own; the Manager reads only `undrawn`.
-  const { journal, pictures: _pictures, ...rest } = checkpoint;
+  const { journal, pictures: _pictures, kept, ...rest } = checkpoint;
   void _pictures;
   return {
     ...strip(rest),
+    // Which items the creator kept; their findings are for the reviewer.
+    ...(Array.isArray(kept)
+      ? {
+          kept: kept
+            .filter((k: Obj) => current.get(k?.artifactId) === k?.revisionId)
+            .map((k: Obj) => k.artifactId),
+        }
+      : {}),
     // The journal's refs are call IDs or hashes the Manager never cites.
     journal: (Array.isArray(journal) ? journal : []).map((entry: Obj) =>
       isObj(entry) ? { action: entry.action, outcome: entry.outcome } : entry,
@@ -255,6 +272,32 @@ function workView(row: Obj) {
       complete: row.preflight.complete,
     };
   return view;
+}
+
+/**
+ * Whether a newer complete pass of the same words answered this review. Its findings no
+ * longer stand: the pass is what lets the revision be accepted. Left in the list, the
+ * Manager tried to rewrite the locked story over one and paused (#251, run ba77ae4b).
+ * Text and plans only: a picture has two checks of one version, and a pass of one says
+ * nothing about the other.
+ */
+function answered(row: Obj, newer: Obj[]): boolean {
+  const targets = row.coverage?.targetIds;
+  return (
+    ["text", "specification"].includes(row.mode) &&
+    row.disposition !== "pass" &&
+    typeof row.targetHash === "string" &&
+    Array.isArray(targets) &&
+    newer.some(
+      (later) =>
+        later.complete === true &&
+        later.disposition === "pass" &&
+        later.mode === row.mode &&
+        later.targetHash === row.targetHash &&
+        Array.isArray(later.coverage?.targetIds) &&
+        targets.every((id: unknown) => later.coverage.targetIds.includes(id)),
+    )
+  );
 }
 
 function assessmentView(row: Obj, current: Map<string, string>) {
