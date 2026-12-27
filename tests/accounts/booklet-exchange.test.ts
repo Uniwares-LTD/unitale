@@ -65,11 +65,13 @@ const withoutFacts = (constraints: any) => {
     brief: _brief,
     creatorAnswers: _answers,
     lockedText: _locked,
+    creatorKeeps: _kept,
     ...rest
   } = constraints ?? {};
   void _brief;
   void _answers;
   void _locked;
+  void _kept;
   return rest;
 };
 
@@ -600,7 +602,11 @@ test("booklet exchange", async (t) => {
         await admin.command({
           configureFailPoint: "failCommand",
           mode: { times: 1 },
-          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+          data: {
+            failCommands: ["insert", "bulkWrite"],
+            errorCode: 2,
+            errorLabels: [],
+          },
         });
         let aborted: string[] = [];
         try {
@@ -898,12 +904,13 @@ test("booklet exchange", async (t) => {
           // transaction and after it. Revisions and assessments never change once
           // inserted, so each is read by id once, and one just inserted not at all: the
           // rest are the context reads before and after, the save's prior-ordinal and
-          // retry reads, and the acceptance's search for a passing review.
+          // retry reads, and the acceptance's search for a passing review. The context
+          // before the checks leaves the review list out: only the reply's reads it (#271).
           for (const [name, most] of Object.entries({
             consumptionOrders: 1,
             consumptionWorkflows: 1,
             bookletRevisions: 6,
-            bookletAssessments: 3,
+            bookletAssessments: 1,
             "aiJobs (Manager check)": 1,
             bookletWorkflowPolicies: 3,
             bookletCallOrigins: 1,
@@ -1453,7 +1460,8 @@ test("booklet exchange", async (t) => {
           }),
         );
         // A result already recorded: the production read before the transaction is reused for
-        // its facts; the transaction reads it once more (#64).
+        // its facts; the transaction reads it again with its other known rows, in one
+        // aggregate (issue 271).
         const reads: string[] = [];
         const counted = (event: CommandStartedEvent) => {
           if (
@@ -1470,7 +1478,7 @@ test("booklet exchange", async (t) => {
           childResult: { callId: "call-real" },
         });
         client.off("commandStarted", counted);
-        assert.equal(reads.length, 2, "production reads");
+        assert.equal(reads.length, 1, "production reads");
         t.diagnostic(
           JSON.stringify(
             reviewing.outcomes.map((o: any) => o.action + ":" + o.status),
@@ -2722,6 +2730,17 @@ test("booklet exchange", async (t) => {
         const work = await db
           .collection("bookletWork")
           .findOne({ callId: "call-fail" });
+        // A question's size check needs the Manager's whole text, so with a question the
+        // review list is read before the checks as well as for the reply (#271).
+        let reviewLists = 0;
+        const listed = (event: CommandStartedEvent) => {
+          if (
+            event.command.find === "bookletAssessments" &&
+            "reviewerBinding" in (event.command.projection ?? {})
+          )
+            reviewLists++;
+        };
+        client.on("commandStarted", listed);
         const reply = await exchange({
           fence,
           decision: {
@@ -2755,14 +2774,34 @@ test("booklet exchange", async (t) => {
                 ],
                 artifacts: [],
               },
+              {
+                action: "request_human",
+                question: "Is the story right?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "Is the story right?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
             ],
           },
-        });
+        }).finally(() => client.off("commandStarted", listed));
         assert.deepEqual(
           reply.outcomes.map((o: any) => o.status),
-          ["ok", "ok", "refused", "skipped"],
+          ["ok", "ok", "refused", "skipped", "skipped"],
           brief(reply),
         );
+        assert.equal(reviewLists, 2);
         assert.equal(reply.refusal.action, "record_acceptance");
         // The refusal replaced the checkpoint's last result; the newest finished work
         // still reaches the Manager, so it can correct the step (stage 2a, 2026-12-16).
@@ -7722,7 +7761,11 @@ test("booklet exchange", async (t) => {
         await admin.command({
           configureFailPoint: "failCommand",
           mode: { times: 1 },
-          data: { failCommands: ["insert"], errorCode: 2, errorLabels: [] },
+          data: {
+            failCommands: ["insert", "bulkWrite"],
+            errorCode: 2,
+            errorLabels: [],
+          },
         });
         try {
           const reply = await exchange({
@@ -8208,7 +8251,7 @@ test("booklet exchange", async (t) => {
           await set({
             // The tests before this one spent the fixture's text calls.
             "creativeConfigSnapshot.execution.maxTextCalls":
-              before.creativeConfigSnapshot.execution.maxTextCalls + 2,
+              before.creativeConfigSnapshot.execution.maxTextCalls + 4,
             "stageLocks.story": null,
             "checkpoint.pending": null,
             subjects: [
@@ -8230,7 +8273,7 @@ test("booklet exchange", async (t) => {
             ],
           });
           // The review `reviewNext` asks for, as the Manager sends it.
-          const send = async (callId: string) => {
+          const send = async (callId: string, constraints = {}) => {
             const sent = await exchange({
               fence: await fenceNow(),
               decision: {
@@ -8243,6 +8286,7 @@ test("booklet exchange", async (t) => {
                     operation: "specification",
                     callId,
                     items: [{ input: { targetIds: ["lock-page-spec"] } }],
+                    constraints,
                   },
                 ],
               },
@@ -8399,7 +8443,173 @@ test("booklet exchange", async (t) => {
             },
           );
           assert.equal((await context()).reviewNext, undefined);
+
+          // A whole-book review names the page, not the plan: its finding counts too, and
+          // one about another page does not.
+          const reviewed = (await assessments.findOne({
+            productionId: "production",
+            callId: "lock-review-2",
+          }))!;
+          const named = (id: string, targetId: string) => ({
+            ...reviewed.assessment.findings[0],
+            id,
+            targetId,
+            criterion: "safety",
+            observed: "Unsafe on " + targetId,
+          });
+          await assessments.insertOne({
+            ...reviewed,
+            _id: "whole-book-row",
+            callId: "whole-book-review",
+            createdAt: new Date(reviewed.createdAt.getTime() - 1000),
+            assessment: {
+              ...reviewed.assessment,
+              mode: "whole_book",
+              coverage: {
+                ...reviewed.assessment.coverage,
+                targetIds: ["lock-page", "other-page"],
+              },
+              findings: [named("w1", "lock-page"), named("w2", "other-page")],
+            },
+          } as never);
+
+          // Its corrections used up, the creator is asked and keeps the plan (#251, decision 3).
+          const asked = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Ask the creator.",
+              actions: [
+                {
+                  action: "request_human",
+                  question: "Keep this page plan?",
+                  targets: [],
+                  turn: {
+                    version: 1,
+                    parts: [
+                      {
+                        type: "overview",
+                        target: "lock-page-spec",
+                        title: "Page 3",
+                        facts: [
+                          {
+                            label: "Still wrong",
+                            value: "The bell comes early.",
+                          },
+                        ],
+                      },
+                      {
+                        type: "question",
+                        id: "corrections",
+                        kind: "single",
+                        prompt: "The bell's place could not be corrected.",
+                        options: [
+                          { id: "keep", label: "Keep this version" },
+                          { id: "change", label: "Change it" },
+                        ],
+                        freeText: true,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(asked.next, "ask", brief(asked));
+          assert.deepEqual(
+            (await production()).checkpoint.humanInteraction.keepOffer,
+            { artifactId: "lock-page-spec", revisionId: specId },
+          );
+          assert.equal((await production()).checkpoint.kept, undefined);
+          await db.collection("runDecisions").insertOne({
+            _id: "keep-decision" as never,
+            uid: "owner",
+            jobId: "run",
+            nodeId: "human",
+            status: "submitted",
+            answerSource: { type: "user" },
+            intent: {
+              action: "continue",
+              inputs: {
+                response: JSON.stringify({
+                  version: 1,
+                  kind: "answer",
+                  choices: ["keep"],
+                  text: "",
+                }),
+              },
+            },
+            form: {
+              form_content: asked.form + "\n{{#$output.response#}}",
+              inputs: [{ type: "paragraph", output_variable_name: "response" }],
+            },
+          });
+          const answered = await exchange({
+            fence: asked.fence,
+            humanResponse: {
+              requestId: asked.outcomes.find(
+                (o: any) => o.action === "request_human",
+              ).result.document.id,
+            },
+          });
+          assert.equal(answered.next, "decide", brief(answered));
+          const kept = [
+            {
+              artifactId: "lock-page-spec",
+              revisionId: specId,
+              findings: [
+                {
+                  criterion: "wording",
+                  observed: "The bell is mentioned too early",
+                },
+                { criterion: "safety", observed: "Unsafe on lock-page" },
+              ],
+            },
+          ];
+          assert.deepEqual((await production()).checkpoint.kept, kept);
+          // The answer accepts nothing: only a review that passes does.
+          assert.equal((await specArtifact()).acceptedRevisionId, null);
+          assert.equal((await context()).acceptanceReview ?? null, null);
+          const third = await send("lock-review-3");
+          assert.deepEqual(third.request.constraints.creatorKeeps, kept);
+          // A finding the reviewer still confirms holds the plan back, kept or not.
+          const unsafe = await finish(
+            "lock-review-3",
+            third.sent,
+            "repair",
+            "confirmed",
+          );
+          assert.equal(unsafe.acceptanceReview ?? null, null);
+          assert.deepEqual(unsafe.checkpoint.kept, ["lock-page-spec"]);
+          const forced = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Accept the page plan.",
+              actions: [
+                {
+                  action: "record_acceptance",
+                  revisionId: specId,
+                  targetIds: ["lock-page-spec"],
+                  assetIds: [],
+                },
+              ],
+            },
+          });
+          assert.equal(forced.refusal?.action, "record_acceptance");
+          assert.equal((await specArtifact()).acceptedRevisionId, null);
+
+          // One that it passes is accepted as any other.
+          const fourth = await send("lock-review-4", { attempt: 2 });
+          const agreed = await finish(
+            "lock-review-4",
+            fourth.sent,
+            "pass",
+            "advisory",
+          );
+          assert.equal(agreed.acceptanceReview?.revisionId, specId);
         } finally {
+          await db
+            .collection("runDecisions")
+            .deleteOne({ _id: "keep-decision" as never });
           await works.deleteMany({
             productionId: "production",
             _id: { $nin: worksKnown },
@@ -8417,7 +8627,7 @@ test("booklet exchange", async (t) => {
           });
           await productions.updateOne(
             { _id: "production" as never },
-            { $unset: { usage: "" } },
+            { $unset: { usage: "", "checkpoint.kept": "" } },
           );
         }
       },

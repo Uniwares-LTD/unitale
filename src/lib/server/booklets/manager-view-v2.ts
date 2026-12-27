@@ -42,7 +42,7 @@ export function managerView(context: Obj): Obj {
     state: context.state,
     checkpointVersion: context.checkpointVersion,
     cancelled: context.cancelled,
-    checkpoint: checkpointView(context.checkpoint),
+    checkpoint: checkpointView(context.checkpoint, current),
     usage: context.usage,
     ...(context.aiModes ? { aiModes: context.aiModes } : {}),
     stageLocks: context.stageLocks,
@@ -230,13 +230,21 @@ export function strip<T>(value: T): T {
   ) as T;
 }
 
-function checkpointView(checkpoint: unknown) {
+function checkpointView(checkpoint: unknown, current: Map<string, string>) {
   if (!isObj(checkpoint)) return {};
   // K11: a picture queue is the app's own; the Manager reads only `undrawn`.
-  const { journal, pictures: _pictures, ...rest } = checkpoint;
+  const { journal, pictures: _pictures, kept, ...rest } = checkpoint;
   void _pictures;
   return {
     ...strip(rest),
+    // Which items the creator kept; their findings are for the reviewer.
+    ...(Array.isArray(kept)
+      ? {
+          kept: kept
+            .filter((k: Obj) => current.get(k?.artifactId) === k?.revisionId)
+            .map((k: Obj) => k.artifactId),
+        }
+      : {}),
     // The journal's refs are call IDs or hashes the Manager never cites.
     journal: (Array.isArray(journal) ? journal : []).map((entry: Obj) =>
       isObj(entry) ? { action: entry.action, outcome: entry.outcome } : entry,

@@ -948,7 +948,8 @@ imported.
   subject indexed the item stays as sent), then runs its checks; a refusal starts with what resolves it, in
   100 characters. The paragraphs below describe the same context in 0.4.0's terms where
   they differ: `contents` holds, per artifact, `{kind, revisionId, bytes, excerpt}`
-  (the size of the revision's JSON, and its first 1 KiB cut on a character); the full
+  (the size of the revision's JSON, and its first 1 KiB cut on a character); a picture
+  carries `assetId` instead of `excerpt`, and no limit drops it (#251); the full
   text is read with `read_document` (`{kind: "revision", id}`). `latest` keeps only
   `{callId, service, operation, status, saved: true}` once a revision names that work as its
   producer; an unsaved result is sent as before. The context stays under 24 KiB of JSON
@@ -1134,6 +1135,23 @@ measures a plain exchange in `booklet-exchange.test.ts`: one index action, every
 of the call including the page signal and the usage read after the reply, 24 commands
 against a limit of 30. Staging's last measure (`r3-fix1-1`,
 0.4.0, before the one-package work) was a median 40 commands at 45 ms each.
+
+**Trips, not only commands (issue 271, December 2026).** A transaction runs one command at
+a time, so each one waits for a whole trip to the database. On staging the transaction took
+1.3 s of an exchange's 2.35 s (733 calls, 20 to 25 December). The exchange now:
+
+- reads the rows it knows it needs by id in one `$lookup` command when its transaction
+  opens (`readAhead` in `session-db.ts`), and answers a later `findOne` that names one of
+  them from that row, after checking the rest of its filter on it. A filter it cannot
+  check is asked of the database;
+- sends the records it only adds (revisions, assessments, acceptances, call origins and
+  its receipt) in one `bulkWrite` before the commit, or before anything reads those
+  collections (`exchangeTransaction`). This needs MongoDB 8.0;
+- waits up to one second for the production's running usage refresh, whose write would
+  otherwise make the database refuse the transaction and run all of it again.
+
+In the whole-book test (Fake specialists, one book) the exchanges' transactions sent 2,127
+commands instead of 4,585, and the compose exchange 62 instead of 82.
 
 The remaining repeats are deliberate. The context read before the transaction and the
 facts after commit run outside it, so the transaction reads its records again under its

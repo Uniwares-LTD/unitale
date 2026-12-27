@@ -88,7 +88,8 @@ in the snapshot's currency) and `readAt`. A dispatch adds its call to `textCalls
 `bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
 without moving `version`: all of them if `version` is unchanged, otherwise all but the
 call counts. A running production without `usage` is
-aggregated as before until that first read fills it. The dispatch check uses the exact
+aggregated as before until that first read fills it; Continue removes it, so a new Run
+starts from the records. The dispatch check uses the exact
 text and image call counts and the stored cost, step and elapsed totals, which can lag by
 the calls whose records arrive after the last read, so a cost limit may be passed by that
 booklet's calls in flight (D21). The context an exchange returns still reads its work
@@ -122,6 +123,12 @@ the chosen options' words, the question's own ID, `change: true` for answers tha
 creator change with text cut to 500 characters instead of 200, and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the
 opaque checkpoint JSON, so no schema changes.
+`checkpoint.humanInteraction.keepOffer` (`{artifactId, revisionId}`) is the one version a
+`corrections` question shows with a `keep` option. When the creator chooses `keep` and types
+nothing, `checkpoint.kept` holds that version with up to 6 confirmed findings from its complete
+reviews, whole-book ones included (12 KiB in all, oldest choice dropped first); asking about that version again ends it. Reviews receive it as the app-only `constraints.creatorKeeps` while the
+version is current. It accepts nothing: acceptance still needs a passing review, and the
+reviewer never excuses content unsafe for a child.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -226,9 +233,9 @@ ignored; unregistered subjects and a stale explicitly selected roster source fai
 cast or locations is made again after a story change, a roster or description it leaves
 out keeps its content in a new revision made from the current sources, and the app indexes
 a new subject it names (#251). A subject an earlier change took off the roster does not
-rejoin only because it is described again. A change asked only of some of the rostered
-subjects never keeps one of them as it was: in a cast made afresh,
-`constraints.mustDescribe` names them. The raw child delta remains unchanged in
+rejoin only because it is described again, and the writer is not given it until a roster
+lists it again. A change asked only of some of the rostered subjects never keeps one of
+them as it was: in a cast made afresh, `constraints.mustDescribe` names them. The raw child delta remains unchanged in
 work retention; the saved revision/hash describe the combined roster. Initial roster
 work may publish its observed descriptions after their stable subjects are indexed.
 These are guarded writes using existing fields; the JSON example and both diagrams

@@ -3978,7 +3978,15 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // madeFromOlder revision) added the lock exception and context.reviseNext, about 90:
   // the cap moved to 21,700. #271 (2026-12-22) added the unaccepted list, cut excerpts and the
   // latest answer, and removed sentences other rules repeat: 21,700 characters, same cap.
-  assert.ok(prompt.length <= 21700, prompt.length + " characters");
+  // Used-up corrections (#251, decision 3, 2026-12-27) ask the creator to keep or change the
+  // item instead of pausing the book, about 1,350: the cap moved to 23,100.
+  assert.match(
+    prompt,
+    /Used-up corrections are the creator's choice, not a pause/,
+  );
+  assert.match(prompt, /unsafe for a child never offer "keep"/);
+  assert.doesNotMatch(prompt, /exhausted corrections/);
+  assert.ok(prompt.length <= 23100, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {
