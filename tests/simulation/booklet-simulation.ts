@@ -1573,9 +1573,9 @@ export function followRules(
   if (!answered("characters") && !context.stageLocks.references) {
     // "{type:"image",target,assetId,alt}": the ID is only in the picture's own text.
     const target = people[0].id + "-picture";
-    const assetId = /"assetId":"([^"]+)"/.exec(
-      context.contents[target]?.excerpt ?? "",
-    )?.[1];
+    const assetId: string | undefined =
+      context.contents[target]?.assetId ??
+      /"assetId":"([^"]+)"/.exec(context.contents[target]?.excerpt ?? "")?.[1];
     if (!assetId) return pause("No asset ID to show the picture: " + target);
     return ask("characters", {
       type: "image",

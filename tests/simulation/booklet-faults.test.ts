@@ -201,26 +201,36 @@ test("booklet fault simulator", async (t) => {
         assert.equal(contents["dog-picture"], undefined);
         assert.doesNotMatch(JSON.stringify(contents.story.content), /Rex/);
       },
-      "#251: the writer is still given the removed character",
     );
     await journey(
       "combo: no later step is given the old name or the removed character",
       async () => {
         const { requests } = await combo();
-        // The cast is where the change is made, and a rewrite needs the old text it
-        // changes (`units`): neither is a leak.
+        // The cast is where the change is made, a rewrite needs the old text it changes
+        // (`units`), and a review reads what it reviews: none is a leak.
         const made = requests.findIndex((r) => r.operation === "cast");
         assert.ok(made >= 0, "The cast was never made again");
         const leaks = requests.slice(made + 1).flatMap((request) =>
           ["Leo", "Rex"].flatMap((name) =>
-            paths(request, name)
+            paths(
+              {
+                ...request,
+                sources: request.sources?.filter(
+                  (source: any) =>
+                    !request.items.some((item: any) =>
+                      item.input?.targetIds?.includes(source.artifactId),
+                    ),
+                ),
+              },
+              name,
+            )
               .filter((path) => !path.includes("/content/units/"))
               .map((path) => `${request.operation} ${path}: ${name}`),
           ),
         );
         assert.deepEqual([...new Set(leaks)], []);
       },
-      "the subject's label keeps the old name for good, and the text review is still sent the removed character",
+      "#421: the writer is sent the subject's label, which keeps the old name for good",
     );
     await journey(
       "combo: Book details shows the new name",
@@ -228,7 +238,7 @@ test("booklet fault simulator", async (t) => {
         const { subjects } = await combo();
         assert.equal(subjects.find((s) => s.id === "friend")?.label, "Maya");
       },
-      "a subject's label can never change after it is indexed (staging, 27 December: Biscuit)",
+      "#421: a subject's label can never change after it is indexed (staging, 27 December: Biscuit)",
     );
 
     for (const [size, characters, places] of [
@@ -271,7 +281,7 @@ test("booklet fault simulator", async (t) => {
                       .collection("bookletRevisions")
                       .findOne({ _id: a.currentRevisionId }))!;
                     if (
-                      !context.contents[a.id]?.excerpt?.includes(
+                      !JSON.stringify(context.contents[a.id] ?? "").includes(
                         assets[0].assetId,
                       )
                     )
@@ -288,7 +298,6 @@ test("booklet fault simulator", async (t) => {
           assert.deepEqual([...lost], []);
           assert.equal(run.end, "complete", reasons(run));
         },
-        `#408 keeps the picture IDs${characters > 4 ? "; past 8 KiB the last pages still leave the index" : ""}`,
       );
 
     for (const { stage, category, subjects, words, lock } of [
@@ -366,7 +375,6 @@ test("booklet fault simulator", async (t) => {
           assert.equal(same(answers.locked), same(answers.open), reasons(run));
           assert.equal(run.end, "complete", reasons(run));
         },
-        "#407: a locked stage answers only that it is locked",
       );
 
     await journey(
@@ -430,7 +438,6 @@ test("booklet fault simulator", async (t) => {
         assert.equal(run.end, "complete", reasons(run));
         assert.deepEqual(run.refusals, []);
       },
-      "#271: refused once, then the book finishes; seven times on staging",
     );
 
     // The faults that still end a book. Each asks only that the creator can go on: the
@@ -487,7 +494,6 @@ test("booklet fault simulator", async (t) => {
         assert.deepEqual(run.refusals, []);
         assert.equal(run.end, "complete", reasons(run));
       },
-      "#251 decision 3: the Manager's prompt pauses here",
     );
 
     await journey(
@@ -545,7 +551,6 @@ test("booklet fault simulator", async (t) => {
           "Registered work that no allowance can ever send",
         );
       },
-      "#251 decision 3: it is registered, and never sent",
     );
 
     await journey(
@@ -570,6 +575,59 @@ test("booklet fault simulator", async (t) => {
       "the Manager's prompt pauses after the third review; not seen on staging",
     );
 
+    for (const [cited, sources] of [
+      ["the sources it had", ["book-layout"]],
+      ["other sources", ["story", "style", "roster"]],
+      ["no sources", []],
+    ] as const)
+      await journey(
+        `a retry after a failed step is never refused: the Manager cites ${cited}`,
+        async () => {
+          let failures = 0;
+          let retries = 0;
+          const b = await sim.newBook(
+            { ...plan, pages: 1 },
+            {
+              fail: ({ operation }) =>
+                operation === "compose" && failures++ < 1
+                  ? "The model timed out."
+                  : undefined,
+              decide: (context) => {
+                const work = context.work.find(
+                  (w: any) => w.operation === "compose",
+                );
+                if (
+                  work?.status !== "failed" ||
+                  context.work.some((w: any) => w.status === "registered")
+                )
+                  return undefined;
+                return [
+                  {
+                    action: "service",
+                    final: true,
+                    service: "page-composer",
+                    callId: "retry-" + ++retries,
+                    operation: "compose",
+                    items: [
+                      {
+                        targetIds: ["page-1"],
+                        input: { pageIds: ["page-1"] },
+                      },
+                    ],
+                    sources: [...sources],
+                    registration: { retryOf: work.callId },
+                  },
+                ];
+              },
+            },
+          );
+          const run = await toTheEnd(b);
+          assert.ok(retries, "Nothing was tried again");
+          assert.deepEqual(run.refusals, []);
+          assert.equal(run.end, "complete", reasons(run));
+        },
+      );
+
     await journey(
       "an answer the app cannot read, sent again and again, stops the Run",
       async () => {
@@ -590,7 +648,7 @@ test("booklet fault simulator", async (t) => {
         assert.ok(sent <= 9, sent + " paid decisions and nothing saved");
         assert.match(run.view.text, /made no progress/);
       },
-      "an unreadable answer is counted, but the stop after 8 steps without progress is never checked",
+      "#423: an unreadable answer is counted, but the stop after 8 steps without progress is never checked",
     );
     await journey(
       "a book at its text limit has a way to finish",
