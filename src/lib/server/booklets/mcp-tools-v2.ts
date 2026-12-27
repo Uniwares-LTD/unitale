@@ -96,6 +96,8 @@ export type Scope = {
   parallel?: boolean;
   /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
   retainOnly?: boolean;
+  /** `context` leaves the review list out: the exchange's checks never read it. */
+  skipReviews?: boolean;
   /** The originals this exchange stored, so its reply attaches them without reading them back. */
   retained?: Map<
     string,
@@ -662,20 +664,22 @@ export function createBookletMcpToolsV2(
             .sort({ createdAt: -1, _id: -1 })
             .limit(17)
             .toArray(),
-          s.db
-            .collection("bookletAssessments")
-            .find(owned, {
-              projection: {
-                _id: 1,
-                assessment: 1,
-                complete: 1,
-                policyBinding: 1,
-                reviewerBinding: 1,
-              },
-            })
-            .sort({ createdAt: -1, _id: -1 })
-            .limit(9)
-            .toArray(),
+          s.skipReviews
+            ? []
+            : s.db
+                .collection("bookletAssessments")
+                .find(owned, {
+                  projection: {
+                    _id: 1,
+                    assessment: 1,
+                    complete: 1,
+                    policyBinding: 1,
+                    reviewerBinding: 1,
+                  },
+                })
+                .sort({ createdAt: -1, _id: -1 })
+                .limit(9)
+                .toArray(),
         ]);
         function bounded<T>(rows: T[], limit: number) {
           const selected: T[] = [];

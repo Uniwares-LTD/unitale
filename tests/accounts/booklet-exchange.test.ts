@@ -902,12 +902,13 @@ test("booklet exchange", async (t) => {
           // transaction and after it. Revisions and assessments never change once
           // inserted, so each is read by id once, and one just inserted not at all: the
           // rest are the context reads before and after, the save's prior-ordinal and
-          // retry reads, and the acceptance's search for a passing review.
+          // retry reads, and the acceptance's search for a passing review. The context
+          // before the checks leaves the review list out: only the reply's reads it (#271).
           for (const [name, most] of Object.entries({
             consumptionOrders: 1,
             consumptionWorkflows: 1,
             bookletRevisions: 6,
-            bookletAssessments: 3,
+            bookletAssessments: 1,
             "aiJobs (Manager check)": 1,
             bookletWorkflowPolicies: 3,
             bookletCallOrigins: 1,
@@ -2727,6 +2728,17 @@ test("booklet exchange", async (t) => {
         const work = await db
           .collection("bookletWork")
           .findOne({ callId: "call-fail" });
+        // A question's size check needs the Manager's whole text, so with a question the
+        // review list is read before the checks as well as for the reply (#271).
+        let reviewLists = 0;
+        const listed = (event: CommandStartedEvent) => {
+          if (
+            event.command.find === "bookletAssessments" &&
+            "reviewerBinding" in (event.command.projection ?? {})
+          )
+            reviewLists++;
+        };
+        client.on("commandStarted", listed);
         const reply = await exchange({
           fence,
           decision: {
@@ -2760,14 +2772,34 @@ test("booklet exchange", async (t) => {
                 ],
                 artifacts: [],
               },
+              {
+                action: "request_human",
+                question: "Is the story right?",
+                targets: [],
+                responseContract: { mode: "raw-v1" },
+                presentation: { version: 1, cards: [] },
+                turn: {
+                  version: 1,
+                  parts: [
+                    {
+                      type: "question",
+                      kind: "text",
+                      prompt: "Is the story right?",
+                      options: [],
+                      freeText: true,
+                    },
+                  ],
+                },
+              },
             ],
           },
-        });
+        }).finally(() => client.off("commandStarted", listed));
         assert.deepEqual(
           reply.outcomes.map((o: any) => o.status),
-          ["ok", "ok", "refused", "skipped"],
+          ["ok", "ok", "refused", "skipped", "skipped"],
           brief(reply),
         );
+        assert.equal(reviewLists, 2);
         assert.equal(reply.refusal.action, "record_acceptance");
         // The refusal replaced the checkpoint's last result; the newest finished work
         // still reaches the Manager, so it can correct the step (stage 2a, 2026-12-16).
