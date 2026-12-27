@@ -1470,6 +1470,7 @@ export function ReplyDock({
     if (result && result !== "unknown") setProblem(result);
     else if (!result) {
       setChoices([]);
+      changing.answered(turn.requestId);
     }
   }
   function approve() {

@@ -254,4 +254,27 @@ test("a price that arrives after Cancel is not shown (#251)", async (t) => {
   await priced(read().review({ ...asked, requestId: "ask-2" }));
   assert.deepEqual(sent.at(-1), ["ada", "ben"]);
   assert.deepEqual(read().quote?.subjects, []);
+  // A start that ends after the next question opened leaves that question's price alone.
+  const waiting = read().start();
+  assert.equal(read().starting, true);
+  for (let i = 0; !answer && i < 500; i++)
+    await new Promise((done) => setTimeout(done, 2));
+  const endStart = answer!;
+  answer = undefined;
+  read().cancel();
+  await priced(read().review({ ...asked, requestId: "ask-3" }));
+  fails = true;
+  endStart();
+  await waiting;
+  const next = read();
+  assert.equal(next.quote?.credits, 5);
+  assert.deepEqual(
+    [next.starting, next.retrying, next.problem, next.asked?.requestId],
+    [false, false, null, "ask-3"],
+  );
+  // A typed answer clears the change of its own question only.
+  read().answered("ask-2");
+  assert.equal(read().asked?.requestId, "ask-3");
+  read().answered("ask-3");
+  assert.equal(read().asked, null);
 });
