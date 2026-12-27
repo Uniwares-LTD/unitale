@@ -725,7 +725,11 @@ Manager still knows it may send that work again after the creator's answer, when
 `latest.result` is gone (#251). Any other `partial` row with items that made nothing names
 them in `unmade`: their `targetIds`, `status` and `limitations` (`needs_input`) or
 `failureReason` (`failed`), at most 200 characters each and about 600 together. A target
-leaves `unmade` once it has a newer version or a newer result. The same request sent again
+leaves `unmade` once it has a newer version or a newer result. A `failed` item of text work
+that has no version yet also carries `recovery`, "Send only this item again as new work", because a `partial` row has no retry
+and the item has no result to correct (#251, staging 2026-12-27). The app takes it as a first
+attempt, without correction metadata, while the item has failed beside a made one no more often
+than `retryPolicy` allows; after that `recovery` is left out and the request is refused. The same request sent again
 unchanged is still refused, and the refusal says to ask the creator, not to read a result.
 Story, art and review
 requests the Manager sends are filled with the answer that arrives in the same exchange (a review the app starts itself reads the stored answers, so it has that one from the next exchange), so work sent again on an

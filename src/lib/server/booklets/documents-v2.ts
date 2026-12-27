@@ -371,6 +371,25 @@ export function onlyAskedForInput(result: unknown) {
   );
 }
 
+/** Whether an item for one of `subjectIds` failed and made nothing beside a sibling that was
+ * made. The row is `partial`, so it has no retry, and there is no result to correct: only new
+ * work can make it (#251, staging 2026-12-27: one of three character plans came back as
+ * broken JSON and the book paused). */
+export function failedBesideMade(
+  previous: {
+    status: string;
+    requestPayload?: unknown;
+    resultPayload?: unknown;
+  },
+  subjectIds: string[],
+) {
+  return (
+    previous.status === "partial" &&
+    askedForInputAbout(previous, subjectIds, { orFailed: true }) &&
+    !askedForInputAbout(previous, subjectIds)
+  );
+}
+
 /** Whether `previous` failed for `subjectIds` and the creator has answered something else
  * since: the answers travel in the request, so its retry is a changed request, and a failed
  * result has no finding to correct. The new request is a first attempt (#251, review of

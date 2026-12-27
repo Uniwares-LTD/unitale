@@ -3707,17 +3707,27 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
         },
       );
     // The Manager sends specifications as final; the rule is the same either way.
-    // A failed item is not sent again as new work, but a final step still keeps its sibling.
-    for (const [final, second] of [
-      [false, "needs_input"],
-      [true, "needs_input"],
-      [true, "failed"],
-    ] as const)
+    // An item that failed is sent again too: nothing else can make it (staging 2026-12-27).
+    // As often as the book's retry allowance for text work, so a broken specialist ends.
+    // `whole`: the request failed whole first, and its retry made the first item only.
+    for (const [final, second, allowance, whole] of [
+      [false, "needs_input", 1, false],
+      [true, "needs_input", 1, false],
+      [true, "failed", 1, false],
+      [true, "failed", 0, false],
+      [true, "failed", 1, true],
+    ] as const) {
+      const both = whole ? "both-retry" : "both";
+      let calls = 0;
+      const again = second === "needs_input" || allowance > 0;
       await named(
         "an item that made nothing (" +
           second +
-          ") leaves its made sibling, and is sent again if it only asked, final " +
+          ") leaves its made sibling, and is sent again within its allowance of " +
+          allowance +
+          ", final " +
           final +
+          (whole ? ", after failing whole" : "") +
           " (#251)",
         async () => {
           const samples = ["sample-1", "sample-2"];
@@ -3740,12 +3750,15 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           try {
             await fake(true);
             await fresh();
-            await db
-              .collection("bookletProductions")
-              .updateOne(
-                { _id: "production" as never },
-                { $set: { "creativeConfigSnapshot.styleSamples": 2 } },
-              );
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: {
+                  "creativeConfigSnapshot.styleSamples": 2,
+                  "retryPolicy.paidLlm": allowance,
+                },
+              },
+            );
             const run = await journey({
               decisions: [
                 async () => [
@@ -3784,19 +3797,35 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                     specs("both", samples),
                   ];
                 },
-                // The first was made: sending it again is still a repeat.
-                [specs("again-1", ["sample-1"], { note: "Again." })],
-                // The second made nothing, so it is new work.
-                ...(second === "needs_input"
+                ...(whole
                   ? [
                       async () => {
-                        await fake(true);
+                        await db
+                          .collection("bookletWork")
+                          .updateOne(
+                            { callId: "both" },
+                            { $set: { retryNotBefore: new Date(0) } },
+                          );
+                        const again = specs(both, samples);
                         return [
-                          specs("again-2", ["sample-2"], { note: "At dusk." }),
+                          {
+                            ...again,
+                            registration: {
+                              ...again.registration,
+                              retryOf: "both",
+                            },
+                          },
                         ];
                       },
                     ]
                   : []),
+                // The first was made: sending it again is still a repeat.
+                [specs("again-1", ["sample-1"], { note: "Again." })],
+                // The second made nothing, so it is new work.
+                async () => {
+                  await fake(true);
+                  return [specs("again-2", ["sample-2"], { note: "At dusk." })];
+                },
                 pause,
               ],
               children: {
@@ -3804,42 +3833,50 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 "quality-reviewer": (request) => verdict(request, "pass"),
                 "art-director": (request) =>
                   pack("art-director", request, {
-                    items: [
-                      {
-                        itemId: "item-sample-1",
-                        status: "succeeded",
-                        proposals: [
-                          {
-                            subjectId: "sample-1",
-                            kind: "image-spec",
-                            content: {
-                              purpose: "A lantern in the woods.",
-                              requiredFeatures: [],
-                              style: {},
+                    items:
+                      whole && !calls++
+                        ? samples.map((id) => ({
+                            itemId: "item-" + id,
+                            status: "failed",
+                            proposals: [],
+                            limitations: ["Broken."],
+                          }))
+                        : [
+                            {
+                              itemId: "item-sample-1",
+                              status: "succeeded",
+                              proposals: [
+                                {
+                                  subjectId: "sample-1",
+                                  kind: "image-spec",
+                                  content: {
+                                    purpose: "A lantern in the woods.",
+                                    requiredFeatures: [],
+                                    style: {},
+                                  },
+                                },
+                              ],
+                              limitations: [],
                             },
-                          },
-                        ],
-                        limitations: [],
-                      },
-                      {
-                        itemId: "item-sample-2",
-                        status: second,
-                        proposals: [],
-                        limitations: ["Which time of day?"],
-                      },
-                    ],
+                            {
+                              itemId: "item-sample-2",
+                              status: second,
+                              proposals: [],
+                              limitations: ["Which time of day?"],
+                            },
+                          ],
                   }),
               },
             });
             const refused = run.replies
               .filter((r) => r.refusal)
               .map((r) => r.refusal.reason);
-            // Only the made sample's repeat, not the other's.
+            // The made sample's repeat, and the other's only once its allowance is used up.
             assert.equal(
               refused.filter((reason) =>
-                /already attempted by both \(partial\)/.test(reason),
+                reason.includes("already attempted by both"),
               ).length,
-              1,
+              again ? 1 : 2,
               JSON.stringify(refused),
             );
             const resent = await db
@@ -3847,7 +3884,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               .findOne({ callId: "again-2" });
             assert.equal(
               resent?.status,
-              second === "needs_input" ? "succeeded" : undefined,
+              again ? "succeeded" : undefined,
+              JSON.stringify(refused),
             );
             // A final result keeps what was made, though a sibling item made nothing.
             const kept = await db
@@ -3861,7 +3899,15 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 targetIds: ["sample-2-spec"],
                 status: second,
                 ...(second === "failed"
-                  ? { failureReason: "Which time of day?" }
+                  ? {
+                      failureReason: "Which time of day?",
+                      ...(again
+                        ? {
+                            recovery:
+                              "Send only this item again as new work with a fresh callId: do not pause.",
+                          }
+                        : {}),
+                    }
                   : { limitations: ["Which time of day?"] }),
               },
             ];
@@ -3870,7 +3916,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             for (const reply of run.replies) {
               if (!reply.context) continue;
               const facts: any[] = JSON.parse(reply.context).work ?? [];
-              const row = facts.find((w) => w.callId === "both");
+              const row = facts.find((w) => w.callId === both);
               if (row?.status !== "partial") continue;
               const answered = facts.some(
                 (w) => w.callId === "again-2" && w.status === "succeeded",
@@ -3881,12 +3927,19 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               else named++;
             }
             assert.ok(named >= 2, "named in " + named + " contexts");
-            assert.equal(settled > 0, second === "needs_input");
+            assert.equal(settled > 0, again);
           } finally {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "retryPolicy.paidLlm": p.retryPolicy.paidLlm } },
+              );
             await fake(false);
           }
         },
       );
+    }
     if (process.env.DECIDE_CORPUS_OUT)
       writeFileSync(
         process.env.DECIDE_CORPUS_OUT,

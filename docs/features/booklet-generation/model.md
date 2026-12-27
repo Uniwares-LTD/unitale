@@ -299,7 +299,8 @@ technical retries reuse an action key. No separate correction-budget collection.
 Dispatch requires correction metadata for a changed request on an already attempted
 creative task/target in the same funding scope. Work that failed is the exception once
 the creator has answered something else: the retry is then a first attempt, because a
-failed result has no finding to correct. When that attempt succeeded and every
+failed result has no finding to correct. An item that failed beside a made one is another:
+while it has no version, it is sent again by itself as a first attempt, within the retry allowance. When that attempt succeeded and every
 target artifact's accepted revision is its current one, the refusal says the work is
 done and to go on (while the checkpoint records a creator's change, to carry it into the
 later work it touches or show it to the creator). Counts are per target, across target
