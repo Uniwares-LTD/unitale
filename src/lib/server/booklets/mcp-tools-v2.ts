@@ -53,7 +53,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { lockedManuscript } from "./fills-v2";
+import { lockedManuscript, madeFromLocked } from "./fills-v2";
 import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
@@ -775,10 +775,10 @@ export function createBookletMcpToolsV2(
               .findOne({ ...owned, _id: page.currentRevisionId as string });
             if (
               !rev ||
-              !rev.sources.some(
-                (source) =>
-                  source.artifactId === locked.artifactId &&
-                  source.revisionId === locked.revisionId,
+              !madeFromLocked(
+                s.production as Record<string, unknown>,
+                locked,
+                rev,
               )
             )
               continue;
