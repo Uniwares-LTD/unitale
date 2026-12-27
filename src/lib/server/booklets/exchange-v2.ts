@@ -8,15 +8,17 @@ import { refusalReason } from "../mcp/refusal";
 import { canonical, fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
+import { originId } from "./call-origins";
+import { aiModesId } from "./ai-modes";
 import { signalBooklet } from "./signals";
 import {
   exchangeCallDb,
   exchangeProduction,
-  plainTransaction,
+  exchangeTransaction,
+  readAhead,
   readImmutable,
   readImmutables,
   readOriginals,
-  sessionDb,
 } from "./session-db";
 import {
   FillRefusal,
@@ -34,7 +36,7 @@ import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { correctionsQuestion } from "../../../project/booklets/turn-contract";
 import { usageReasons } from "../../../project/booklets/page-progress";
-import { refreshBookletUsageV2 } from "./usage-v2";
+import { refreshBookletUsageV2, usageRefreshed } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
 import {
@@ -1131,11 +1133,53 @@ export function bookletExchangeToolV2(deps: {
     // The exchange's one transaction is not the wallet's: no exchange action moves
     // credits (#64 R2, item 3a). The next real wallet operation still runs the
     // first-use upserts, the expired hold and lot sweep and the wallet write-back.
-    return plainTransaction(db, async (session) => {
+    await usageRefreshed(authorized.run!.target!.id);
+    return exchangeTransaction(db, async (bound, session) => {
       context.phase?.("transactions", 1);
       later.length = 0;
-      // Built inside each attempt, so a retried attempt remembers nothing.
-      const bound = sessionDb(db, session);
+      const productionId = authorized.run!.target!.id;
+      const key = fingerprint([
+        actor.uid,
+        "exchange-v2",
+        productionId,
+        authorized._id,
+        request.fence ?? "first",
+      ]);
+      const answered = request.childResult?.callId;
+      // What every exchange reads by id, in one trip instead of one each.
+      await readAhead(bound, {
+        productionId,
+        rows: [
+          { collection: "bookletRepositoryWrites", id: key },
+          { collection: "aiJobs", id: authorized._id },
+          { collection: "bookletSettings", id: aiModesId },
+          ...(authorized.consumption
+            ? [
+                {
+                  collection: "consumptionOrders",
+                  id: authorized.consumption.orderId,
+                },
+                {
+                  collection: "consumptionWorkflows",
+                  id: authorized.consumption.workflowId,
+                },
+              ]
+            : []),
+          ...(answered
+            ? [
+                {
+                  collection: "bookletCallOrigins",
+                  id: originId({
+                    ownerId: actor.uid,
+                    productionId,
+                    callId: answered,
+                  }),
+                },
+              ]
+            : []),
+        ],
+        work: { ownerId: actor.uid, callIds: answered ? [answered] : [] },
+      });
       const s = await deps.readScope(
         bound,
         authorized,
@@ -1151,13 +1195,6 @@ export function bookletExchangeToolV2(deps: {
         inputHash: string;
         result: Stored;
       }>("bookletRepositoryWrites");
-      const key = fingerprint([
-        actor.uid,
-        "exchange-v2",
-        p._id,
-        authorized._id,
-        request.fence ?? "first",
-      ]);
       // A first exchange resent after the left result arrived is the same request.
       const inputHash = fingerprint(
         omit(request, [
