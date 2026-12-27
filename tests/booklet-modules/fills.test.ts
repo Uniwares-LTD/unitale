@@ -4066,6 +4066,103 @@ test("a chosen option reaches the specialists as the words the creator chose", (
   );
 });
 
+test("a review is told what the creator kept: their own plain choice, for the version still current (#251, decision 3)", async () => {
+  const { creatorKeeps, reviewFacts, creatorFacts } =
+    await import("../../src/lib/server/booklets/fills-v2");
+  const { keptOffer } =
+    await import("../../src/lib/server/booklets/exchange-v2");
+  const { consumeSuccess } =
+    await import("../../src/lib/server/booklets/guard-v2");
+  const page = { artifactId: "page-3-spec", revisionId: "rev-p3-1" };
+  const ask = (parts: any[], question: any = {}) =>
+    consumeSuccess(
+      {},
+      "request_human",
+      {
+        turn: {
+          version: 1,
+          parts: [
+            ...parts,
+            {
+              type: "question",
+              id: "corrections",
+              kind: "single",
+              prompt: "Keep it?",
+              options: [{ id: "keep" }, { id: "change" }],
+              freeText: true,
+              ...question,
+            },
+          ],
+        },
+      },
+      { requestId: "ask-1" },
+      {},
+    ).humanInteraction as any;
+  const shown = [{ type: "overview", target: page }];
+  assert.deepEqual(ask(shown).keepOffer, page);
+  // Nothing shown, two versions shown, another question, or no "keep" offered: nothing to keep.
+  assert.equal(ask([]).keepOffer, undefined);
+  assert.equal(
+    ask([
+      ...shown,
+      { type: "overview", target: { ...page, revisionId: "rev-p3-2" } },
+    ]).keepOffer,
+    undefined,
+  );
+  assert.equal(ask(shown, { id: "story" }).keepOffer, undefined);
+  assert.equal(
+    ask(shown, { options: [{ id: "a" }, { id: "b" }] }).keepOffer,
+    undefined,
+  );
+
+  const reply = (choices: string[], text = "") =>
+    JSON.stringify({ version: 1, kind: "answer", choices, text });
+  const answered = (response: unknown, extra: any = {}) =>
+    keptOffer({ ...ask(shown), response, ...extra });
+  assert.deepEqual(answered(reply(["keep"])), page);
+  assert.equal(answered(reply(["change"])), null);
+  assert.equal(answered(reply(["keep"], "but a red hat")), null);
+  assert.equal(answered("keep"), null);
+  assert.equal(answered(undefined), null);
+  assert.equal(
+    answered(reply(["keep"]), { change: { category: "page", subjects: [] } }),
+    null,
+  );
+
+  const at = (currentRevisionId: string, kept: unknown) => ({
+    ...production,
+    checkpoint: { kept },
+    subjects: [
+      {
+        id: "page-3",
+        kind: "page",
+        artifacts: [{ id: "page-3-spec", currentRevisionId }],
+      },
+    ],
+  });
+  const kept = [{ ...page, findings: [] }];
+  assert.deepEqual(reviewFacts(at("rev-p3-1", kept)).creatorKeeps, kept);
+  // A newer version ends the choice; the makers of new work are never told of it.
+  assert.deepEqual(creatorKeeps(at("rev-p3-2", kept)), []);
+  assert.equal("creatorKeeps" in reviewFacts(at("rev-p3-2", kept)), false);
+  assert.equal("creatorKeeps" in creatorFacts(at("rev-p3-1", kept)), false);
+  assert.deepEqual(creatorKeeps(at("rev-p3-1", "forged")), []);
+
+  // The Manager cannot claim one.
+  const review = await fillAction(
+    "service",
+    {
+      service: "quality-reviewer",
+      callId: "r-keep",
+      operation: "text",
+      items: [{ input: { targetIds: ["char-nour-description"] } }],
+      constraints: { creatorKeeps: kept },
+    },
+    store(),
+  );
+  assert.equal(review.constraints.creatorKeeps, undefined);
+});
+
 test("reviews carry lockedText only when the story lock holds an accepted current manuscript (#251, Book C)", async () => {
   const { lockedManuscript, reviewFacts } =
     await import("../../src/lib/server/booklets/fills-v2");

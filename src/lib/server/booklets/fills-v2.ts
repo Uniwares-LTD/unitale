@@ -476,16 +476,42 @@ export function lockedManuscript(
   return null;
 }
 
+export type KeptVersion = {
+  artifactId: string;
+  revisionId: string;
+  /** The confirmed findings the creator kept it with. */
+  findings: { criterion: string; observed: string }[];
+};
+
+/**
+ * The versions the creator chose to keep once their corrections were used up, while each
+ * is still current (#251, decision 3). A newer version ends its predecessor's choice.
+ */
+export function creatorKeeps(production: Obj): KeptVersion[] {
+  const kept = production.checkpoint?.kept;
+  if (!Array.isArray(kept)) return [];
+  const current = new Map(
+    (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+      .map((a: Obj) => [a?.id, a?.currentRevisionId]),
+  );
+  return kept.filter(
+    (k) => isObj(k) && current.get(k.artifactId) === k.revisionId,
+  ) as KeptVersion[];
+}
+
 /**
  * Facts the reviewer judges against: `creatorFacts` plus `lockedText` when the story
- * stage is locked over an accepted current manuscript (#251, Book C). Creative
- * specialists keep `creatorFacts` alone.
+ * stage is locked over an accepted current manuscript (#251, Book C) and `creatorKeeps`
+ * for the versions the creator kept. Creative specialists keep `creatorFacts` alone.
  */
 export function reviewFacts(production: Obj): Obj {
   const locked = lockedManuscript(production);
+  const kept = creatorKeeps(production);
   return {
     ...creatorFacts(production),
     ...(locked ? { lockedText: locked } : {}),
+    ...(kept.length ? { creatorKeeps: kept } : {}),
   };
 }
 
@@ -653,6 +679,7 @@ class Filler {
     if (review) {
       await this.review(args, registration);
       delete args.constraints.lockedText;
+      delete args.constraints.creatorKeeps;
       Object.assign(args.constraints, reviewFacts(this.store.production));
     } else {
       await this.creative(args, registration);

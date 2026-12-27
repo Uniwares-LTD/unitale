@@ -23,6 +23,7 @@ import {
 import {
   FillRefusal,
   chosenLabels,
+  creatorKeeps,
   reviewFacts,
   fillAction,
   withAppIndexes,
@@ -33,6 +34,7 @@ import { bookletMedia, lostPicture, pictureRefusals } from "./media";
 import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
+import { correctionsQuestion } from "../../../project/booklets/turn-contract";
 import { usageReasons } from "../../../project/booklets/page-progress";
 import { refreshBookletUsageV2, usageRefreshed } from "./usage-v2";
 import { dbMeter } from "../mongo";
@@ -1393,6 +1395,42 @@ export function bookletExchangeToolV2(deps: {
           }
         } else outcomes.push({ action: "childResult", status: "skipped" });
       }
+      // What complete reviews of a version confirmed, newest first: the reviewer of a kept
+      // version is told, so an unsafe problem already found is named to it again. A
+      // whole-book review names the page, not its picture, so both ids count.
+      const confirmedFindings = async (kept: Obj) => {
+        const subject = (s.production as unknown as Obj).subjects.find(
+          (entry: Obj) =>
+            (entry.artifacts ?? []).some((a: Obj) => a.id === kept.artifactId),
+        );
+        const ids = [kept.artifactId, subject?.id];
+        const rows = await bound
+          .collection<AssessmentV2>("bookletAssessments")
+          .find({
+            ownerId: actor.uid,
+            productionId: p._id,
+            complete: true,
+            "assessment.disposition": "repair",
+            "assessment.sources.revisionId": kept.revisionId,
+          })
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(6)
+          .toArray();
+        const found = rows
+          .flatMap((row) => row.assessment.findings)
+          .filter(
+            (finding) =>
+              finding.classification === "confirmed" &&
+              ids.includes(finding.targetId),
+          )
+          .map(({ criterion, observed }) => ({
+            criterion: criterion.slice(0, 80),
+            observed: observed.slice(0, 240),
+          }));
+        return [
+          ...new Map(found.map((f) => [JSON.stringify(f), f])).values(),
+        ].slice(0, keptFindings);
+      };
       // A creator's answer, read from the app's authenticated record, not the request body.
       const asked = request.humanResponse?.requestId ?? request.inferredAnswer;
       if (
@@ -1411,6 +1449,14 @@ export function bookletExchangeToolV2(deps: {
           state.humanInteraction,
           answer.response,
         );
+        const keep = keptOffer(state.humanInteraction);
+        if (keep)
+          state.kept = boundedKept([
+            ...creatorKeeps(answeredProduction()).filter(
+              (k) => k.artifactId !== keep.artifactId,
+            ),
+            { ...keep, findings: await confirmedFindings(keep) },
+          ]);
         outcomes.push({ action: "humanResponse", status: "ok" });
       }
       // A decision made on an answer the app has not recorded is not applied (hostile or lost reply).
@@ -4139,6 +4185,40 @@ function guardPending(
   } catch {
     return null;
   }
+}
+/** Findings named for each kept version, and the kept versions' size as JSON (UTF-8): the
+ * checkpoint holds 64 KiB, and the oldest choice goes first. */
+const keptFindings = 6;
+const keptBytesMax = 12 * 1024;
+export function boundedKept<T>(kept: T[]): T[] {
+  const list = [...kept];
+  while (
+    list.length > 1 &&
+    Buffer.byteLength(JSON.stringify(list)) > keptBytesMax
+  )
+    list.shift();
+  return list;
+}
+/** The version an answered corrections question offered to keep, when the creator chose so
+ * and typed nothing: "keep it, but..." is no plain choice. */
+export function keptOffer(interaction: Obj): Obj | null {
+  const reply =
+    typeof interaction.response === "string"
+      ? safeJson(interaction.response)
+      : interaction.response;
+  return isObj(interaction.keepOffer) &&
+    interaction.change === undefined &&
+    isObj(reply) &&
+    reply.kind === "answer" &&
+    Array.isArray(reply.choices) &&
+    reply.choices.length === 1 &&
+    reply.choices[0] === correctionsQuestion.keep &&
+    !(typeof reply.text === "string" && reply.text.trim())
+    ? {
+        artifactId: interaction.keepOffer.artifactId,
+        revisionId: interaction.keepOffer.revisionId,
+      }
+    : null;
 }
 /** The answers the checkpoint keeps (the latest few), so a later question does not erase them. */
 export const answeredLimit = 6;
