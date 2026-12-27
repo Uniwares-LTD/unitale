@@ -122,6 +122,12 @@ the chosen options' words, the question's own ID, `change: true` for answers tha
 creator change with text cut to 500 characters instead of 200, and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the
 opaque checkpoint JSON, so no schema changes.
+`checkpoint.humanInteraction.keepOffer` (`{artifactId, revisionId}`) is the one version a
+`corrections` question shows with a `keep` option. When the creator chooses `keep` and types
+nothing, `checkpoint.kept` holds that version with up to 6 confirmed findings from its complete
+reviews, whole-book ones included (12 KiB in all, oldest choice dropped first); asking about that version again ends it. Reviews receive it as the app-only `constraints.creatorKeeps` while the
+version is current. It accepts nothing: acceptance still needs a passing review, and the
+reviewer never excuses content unsafe for a child.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;

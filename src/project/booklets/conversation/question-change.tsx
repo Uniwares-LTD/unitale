@@ -195,10 +195,13 @@ export function useQuestionChange(
 export function QuestionChangeQuote({
   state,
   onDrop,
+  onDecline,
 }: {
   state: ReturnType<typeof useQuestionChange>;
   /** The creator goes on without the change: the typed text goes too. */
   onDrop: () => void;
+  /** Where the words must still answer the question: sends them without the change. */
+  onDecline?: (reply: BookletReply) => void;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -208,6 +211,8 @@ export function QuestionChangeQuote({
     unknown: t("mc0cbfcd14937"),
     changed: t("me90b5655e574"),
   };
+  const { asked } = state;
+  const decline = onDecline && asked ? () => onDecline(asked.reply) : undefined;
   const missing = quote ? quote.credits - quote.available : 0;
   if (state.soldOut)
     return (
@@ -216,10 +221,13 @@ export function QuestionChangeQuote({
         <Button
           type="button"
           className="min-h-(--control-touch-sm) w-full"
-          onClick={() => {
-            state.cancel();
-            onDrop();
-          }}
+          onClick={
+            decline ??
+            (() => {
+              state.cancel();
+              onDrop();
+            })
+          }
         >
           {t("m0c58a776bd06")}
         </Button>
@@ -290,9 +298,9 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm) w-full"
-                onClick={state.cancel}
+                onClick={decline ?? state.cancel}
               >
-                {t("m19766ed6ccb2")}
+                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
             </>
           ) : (
@@ -310,9 +318,9 @@ export function QuestionChangeQuote({
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
                 disabled={state.starting}
-                onClick={state.cancel}
+                onClick={decline ?? state.cancel}
               >
-                {t("m19766ed6ccb2")}
+                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
             </div>
           )}

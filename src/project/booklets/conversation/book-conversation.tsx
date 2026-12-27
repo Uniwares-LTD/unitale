@@ -58,6 +58,7 @@ import {
 } from "../application-contract";
 import {
   checkReply,
+  correctionsQuestion,
   heldChangeReply,
   encodeReply,
   type BookletReply,
@@ -65,6 +66,7 @@ import {
   type ReplyProblem,
   answerProblem,
   turnQuestions,
+  typedChange,
 } from "../turn-contract";
 import {
   ReplyText,
@@ -1328,8 +1330,6 @@ function ReplyDock({
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
   const changing = useQuestionChange(productionId, change, onChangeStarted);
-  // A chosen option turns the typed text into its note, which needs no change.
-  const soldOut = changing.soldOut && !choices.length;
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1353,6 +1353,16 @@ function ReplyDock({
       ? asks[step]
       : interactionOf(turn.turn)
     : null;
+  // A chosen option turns the typed text into its note, which needs no change.
+  // At a corrections question only "keep" does: other words say what to change (#251).
+  const corrections =
+    interaction?.type === "question" &&
+    interaction.id === correctionsQuestion.id;
+  const soldOut =
+    changing.soldOut &&
+    (corrections
+      ? !choices.includes(correctionsQuestion.keep)
+      : !choices.length);
   const approval = interaction?.type === "approval" ? interaction : null;
   const multiple =
     interaction?.type === "question" && interaction.kind === "multiple";
@@ -1399,7 +1409,7 @@ function ReplyDock({
     )?.focus();
   }, [step]);
 
-  async function submit(reply: BookletReply) {
+  async function submit(reply: BookletReply, withoutChange = false) {
     if (!turn || !answerable) return;
     const checked = checkReply(turn.turn, reply);
     if (!checked.ok) {
@@ -1410,14 +1420,9 @@ function ReplyDock({
     // A typed change to what the question shows is priced and confirmed first (R06).
     // Text typed instead of the offered choices, or as changes to an approval: a
     // question with no choices is answered in text, and a note beside a choice is its note.
-    const typed =
-      checked.reply.kind === "changes" ||
-      (checked.reply.kind === "answer" &&
-        !!checked.reply.text.trim() &&
-        !checked.reply.choices.length &&
-        interaction?.type === "question" &&
-        interaction.options.length > 0);
-    if (changing.offered && typed)
+    // Words typed at a corrections question say what to change, unless it is kept (#251).
+    const typed = typedChange(interaction, checked.reply);
+    if (changing.offered && typed && !withoutChange)
       return void changing.review({
         requestId: turn.requestId,
         key: keyFor(turn.requestId),
@@ -1628,6 +1633,16 @@ function ReplyDock({
       {soldOut === changing.soldOut && (
         <QuestionChangeQuote
           state={changing}
+          // Its words still answer it, so the book goes on: a corrections question may
+          // offer nothing else to choose (#251).
+          onDecline={
+            corrections
+              ? (reply) => {
+                  changing.cancel();
+                  void submit(reply, true);
+                }
+              : undefined
+          }
           onDrop={() => {
             updateDraft("");
             // To the first answer, or Approve: the field would hide Approve.

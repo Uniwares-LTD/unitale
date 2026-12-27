@@ -302,6 +302,9 @@ function changeRecorded(p: Pick<ProductionV2, "checkpoint">) {
   );
 }
 
+const correctionsUsedUp =
+  "Ask the creator what to do with this item: its correction allowance is exhausted.";
+
 export function bookletRepositoryV2(
   db: Db,
   actor: CreditActor,
@@ -1831,6 +1834,31 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Read the context again and retry: the correction task, target or funding identity changed.",
               );
+            // Refused before it is registered: a correction registered past its allowance
+            // could only pause the book at its dispatch (#251, decision 3). A picture's
+            // preparation is counted by its Generate; a retry is the same attempt.
+            if (!previous) {
+              const paid = {
+                ...value,
+                ...(value.category === "nonPaid"
+                  ? { operation: "generate", category: "paidImage" }
+                  : {}),
+              } as unknown as WorkV2;
+              const history = await correctionHistory(
+                p,
+                paid,
+                p.revisionChargeId ?? "platform",
+                session,
+              );
+              if (
+                value.targetIds.some(
+                  (targetId) =>
+                    correctionActions(history, targetId).size >=
+                    correctionLimit(p, family),
+                )
+              )
+                throw bookletConflict(correctionsUsedUp);
+            }
             const coveredTargets = new Set<string>();
             for (const findingId of value.correction.findingIds) {
               if (value.requestPayload !== undefined) {
@@ -2203,9 +2231,7 @@ export function bookletRepositoryV2(
                   !used.has(row.actionKey) &&
                   used.size >= correctionLimit(p, row.correction.family)
                 )
-                  throw bookletConflict(
-                    "Pause: the correction allowance is exhausted.",
-                  );
+                  throw bookletConflict(correctionsUsedUp);
               }
             }
           }

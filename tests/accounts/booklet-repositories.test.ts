@@ -5163,6 +5163,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /every target/,
         );
+        const exhausted = {
+          ...initial,
+          callId: "fourth-correction",
+          runId: "yet-another-run",
+          actionKey: fingerprint("fourth"),
+          requestHash: fingerprint("fourth-request"),
+          correction,
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
+        );
         for (let n = 1; n <= 4; n++) {
           // Independent target repairs do not spend each other's allowance.
           const targetIds =
@@ -5213,17 +5224,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             Math.max(1, n - 1),
           );
         }
-        const exhausted = {
-          ...initial,
-          callId: "fourth-correction",
-          runId: "yet-another-run",
-          actionKey: fingerprint("fourth"),
-          requestHash: fingerprint("fourth-request"),
-          correction,
-        };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
-        );
+        // Registered while the allowance lasted, it is refused at its dispatch.
         await assert.rejects(
           f.write((m) =>
             f.v2.dispatchWork("production-v2", {
@@ -5271,16 +5272,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
               findingIds: ["missing-text"],
             },
           };
-          await f.write((m) =>
-            f.v2.registerWork("production-v2", { ...m, ...subset }),
-          );
+          // Past the allowance it is refused before it is registered (#251).
           await assert.rejects(
             f.write((m) =>
-              f.v2.dispatchWork("production-v2", {
-                ...m,
-                callId: subset.callId,
-                requestHash: subset.requestHash,
-              }),
+              f.v2.registerWork("production-v2", { ...m, ...subset }),
             ),
             /correction allowance is exhausted/,
           );
@@ -5332,16 +5327,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
           callId: "image-correction-2",
           actionKey: fingerprint("image-correction-2"),
         };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...extraImage }),
-        );
+        // Past the allowance it is refused before it is registered (#251).
         await assert.rejects(
           f.write((m) =>
-            f.v2.dispatchWork("production-v2", {
-              ...m,
-              callId: extraImage.callId,
-              requestHash: extraImage.requestHash,
-            }),
+            f.v2.registerWork("production-v2", { ...m, ...extraImage }),
           ),
           /correction allowance is exhausted/,
         );

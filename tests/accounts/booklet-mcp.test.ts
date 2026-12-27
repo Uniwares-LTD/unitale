@@ -8460,7 +8460,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               callId: "repair-again",
               constraints: { variant: "another" },
             };
-            const exhaustedIntent = await successful("begin_work", {
+            // Past the allowance it is refused before it is registered (#251).
+            const refused = await invoke("begin_work", {
               action: "register",
               childRequest: exhausted,
               requestHash: fingerprint(exhausted),
@@ -8468,16 +8469,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               correction: correctionMetadata,
               fence: published.fence,
             });
-            assert.equal(
-              (
-                await invoke("begin_work", {
-                  action: "dispatch",
-                  callId: exhausted.callId,
-                  requestHash: fingerprint(exhausted),
-                  fence: exhaustedIntent.fence,
-                })
-              ).isError,
-              true,
+            assert.equal(refused.isError, true);
+            assert.match(
+              JSON.stringify(refused),
+              /Ask the creator what to do with this item/,
             );
             const repairedRevision = await db
               .collection<
