@@ -53,7 +53,7 @@ import {
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
-import { lockedManuscript } from "./fills-v2";
+import { lockedManuscript, madeFromLocked } from "./fills-v2";
 import { indexView } from "./manager-view-v2";
 import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
@@ -97,6 +97,8 @@ export type Scope = {
   parallel?: boolean;
   /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
   retainOnly?: boolean;
+  /** `context` leaves the review list out: the exchange's checks never read it. */
+  skipReviews?: boolean;
   /** The originals this exchange stored, so its reply attaches them without reading them back. */
   retained?: Map<
     string,
@@ -663,20 +665,22 @@ export function createBookletMcpToolsV2(
             .sort({ createdAt: -1, _id: -1 })
             .limit(17)
             .toArray(),
-          s.db
-            .collection("bookletAssessments")
-            .find(owned, {
-              projection: {
-                _id: 1,
-                assessment: 1,
-                complete: 1,
-                policyBinding: 1,
-                reviewerBinding: 1,
-              },
-            })
-            .sort({ createdAt: -1, _id: -1 })
-            .limit(9)
-            .toArray(),
+          s.skipReviews
+            ? []
+            : s.db
+                .collection("bookletAssessments")
+                .find(owned, {
+                  projection: {
+                    _id: 1,
+                    assessment: 1,
+                    complete: 1,
+                    policyBinding: 1,
+                    reviewerBinding: 1,
+                  },
+                })
+                .sort({ createdAt: -1, _id: -1 })
+                .limit(9)
+                .toArray(),
         ]);
         function bounded<T>(
           rows: T[],
@@ -783,10 +787,10 @@ export function createBookletMcpToolsV2(
               .findOne({ ...owned, _id: page.currentRevisionId as string });
             if (
               !rev ||
-              !rev.sources.some(
-                (source) =>
-                  source.artifactId === locked.artifactId &&
-                  source.revisionId === locked.revisionId,
+              !madeFromLocked(
+                s.production as Record<string, unknown>,
+                locked,
+                rev,
               )
             )
               continue;

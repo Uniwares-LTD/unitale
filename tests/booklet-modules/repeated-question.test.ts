@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
@@ -383,4 +384,213 @@ test("the same question ID asked again later is refused while it offers the chos
   );
   assert.equal(step.action, "rejected");
   assert.match(step.reason, /already answered question "story-checkpoint"/);
+});
+
+test("a corrections question is asked again until its version is kept, and always alone (#251, decision 3)", async () => {
+  const { consumeSuccess, withGuardOptions } =
+    await import("../../src/lib/server/booklets/guard-v2");
+  const guard = (context: any, decision: any) =>
+    withGuardOptions({ batchedQuestions: true }, () =>
+      guardMain(context, decision),
+    );
+  const ask = (revisionId: string, extra: any = {}, more: any[] = []) => ({
+    question: "Keep it?",
+    targets: [],
+    responseContract: { mode: "raw-v1" },
+    presentation: { version: 1, cards: [] },
+    turn: {
+      version: 1,
+      parts: [
+        {
+          type: "overview",
+          target: { artifactId: "page-3-spec", revisionId },
+          title: "Page 3",
+          facts: [{ label: "Still wrong", value: "The bell comes early." }],
+        },
+        {
+          type: "question",
+          id: "corrections",
+          kind: "single",
+          prompt: "Keep it?",
+          options: [
+            { id: "keep", label: "Keep" },
+            { id: "change", label: "Change" },
+          ],
+          freeText: true,
+          ...extra,
+        },
+        ...more,
+      ],
+    },
+  });
+  const step = (
+    choices: string[],
+    text: string,
+    kept: any[],
+    request: any,
+    acted = false,
+  ) => {
+    const response = JSON.stringify({
+      version: 1,
+      kind: "answer",
+      choices,
+      text,
+    });
+    const state = consumeSuccess(
+      {},
+      "request_human",
+      ask("rev-1"),
+      { requestId: "ask-1" },
+      {},
+    ) as any;
+    state.humanInteraction.response = response;
+    state.answered = recordAnswers([], state.humanInteraction, response);
+    state.kept = kept;
+    if (acted) state.humanInteraction.acted = true;
+    return guard(
+      {
+        productionId: "p",
+        fence: 1,
+        checkpointVersion: 1,
+        checkpoint: state,
+        usage: { canDispatch: true },
+        work: [],
+        corrections: [],
+      } as any,
+      {
+        action: "request_human",
+        request_json: JSON.stringify(request),
+        reason: "Ask.",
+      } as any,
+    );
+  };
+  const kept = [{ artifactId: "page-3-spec", revisionId: "rev-1" }];
+  const again = ask("rev-1", { prompt: "It cannot change here. Keep it?" });
+  // "Change" that could not be made, typed words, and "keep, but...": asked again.
+  for (const [choices, text] of [
+    [["change"], ""],
+    [[], "a red hat"],
+    [["keep"], "but a red hat"],
+  ] as const)
+    assert.equal(
+      step([...choices], text, [], again).action,
+      "request_human",
+      JSON.stringify([choices, text]),
+    );
+  // Kept: not asked again for that version, but for another one.
+  assert.equal(step(["keep"], "", kept, again).action, "rejected");
+  assert.equal(step(["keep"], "", kept, ask("rev-2")).action, "request_human");
+  // Once reviewed again with a finding still standing, it is asked again.
+  assert.equal(step(["keep"], "", kept, again, true).action, "request_human");
+  // Asking again ends the earlier keep, so a later "change" is not overruled by it.
+  const asking = (id: string, revisionId: string) =>
+    consumeSuccess(
+      { kept: [...kept, { artifactId: "other", revisionId: "rev-9" }] },
+      "request_human",
+      ask(revisionId, { id }),
+      { requestId: "ask-2" },
+      {},
+    ).kept;
+  assert.deepEqual(asking("corrections", "rev-1"), [
+    { artifactId: "other", revisionId: "rev-9" },
+  ]);
+  assert.equal((asking("corrections", "rev-2") as any[]).length, 2);
+  assert.equal((asking("story", "rev-1") as any[]).length, 2);
+  // Asking settles the used-up refusals that led to it, and no others.
+  const other = { action: "begin_work", note: "Send a callId." };
+  const usedUp = {
+    action: "begin_work",
+    note: "Ask the creator what to do with this item: used up.",
+  };
+  const after = (id: string) =>
+    consumeSuccess(
+      { refusals: [usedUp, other] },
+      "request_human",
+      ask("rev-1", { id }),
+      { requestId: "ask-3" },
+      {},
+    ).refusals;
+  assert.deepEqual(after("corrections"), [other]);
+  assert.deepEqual(after("story"), [usedUp, other]);
+  // "Keep" needs exactly one version shown, or it would be lost.
+  const none = ask("rev-1");
+  none.turn.parts.shift();
+  const two = ask("rev-1");
+  two.turn.parts.unshift(ask("rev-2").turn.parts[0]);
+  for (const unclear of [none, two]) {
+    const refused = step(["change"], "", [], unclear);
+    assert.equal(refused.action, "rejected");
+    assert.match(refused.reason, /exactly one version/);
+  }
+  // The very same turn too: the same change may be refused twice.
+  assert.equal(step(["change"], "", [], ask("rev-1")).action, "request_human");
+  // After "keep", an unsafe finding still asks what to change.
+  assert.equal(
+    step(
+      ["keep"],
+      "",
+      kept,
+      ask("rev-1", {
+        kind: "text",
+        options: [],
+        prompt: "What should change?",
+      }),
+    ).action,
+    "request_human",
+  );
+  const mixed = step(
+    ["change"],
+    "",
+    [],
+    ask("rev-1", {}, [
+      {
+        type: "question",
+        id: "b",
+        kind: "text",
+        prompt: "B?",
+        options: [],
+        freeText: true,
+      },
+    ]),
+  );
+  assert.equal(mixed.action, "rejected");
+  assert.match(mixed.reason, /alone in its turn/);
+});
+
+test("words typed at a corrections question are a change, unless it is kept (#251)", async () => {
+  const { typedChange } =
+    await import("../../src/project/booklets/turn-contract");
+  const question = (id: string, options: string[]): any => ({
+    type: "question",
+    id,
+    options: options.map((o) => ({ id: o, label: o })),
+  });
+  const reply = (choices: string[], text: string): any => ({
+    version: 1,
+    kind: "answer",
+    choices,
+    text,
+  });
+  const chips = question("corrections", ["keep", "change"]);
+  assert.equal(typedChange(chips, reply([], "a red hat")), true);
+  assert.equal(typedChange(chips, reply(["change"], "a red hat")), true);
+  assert.equal(typedChange(chips, reply(["change"], "")), false);
+  assert.equal(typedChange(chips, reply(["keep"], "thanks")), false);
+  assert.equal(
+    typedChange(question("corrections", []), reply([], "a red hat")),
+    true,
+  );
+  // Every other question is as before.
+  const other = question("story", ["continue", "finish"]);
+  assert.equal(typedChange(other, reply([], "a red hat")), true);
+  assert.equal(typedChange(other, reply(["continue"], "a red hat")), false);
+  assert.equal(typedChange(question("name", []), reply([], "Nour")), false);
+  assert.equal(typedChange(null, reply([], "Nour")), false);
+  assert.equal(
+    typedChange(
+      { type: "approval" } as any,
+      { version: 1, kind: "changes" } as any,
+    ),
+    true,
+  );
 });

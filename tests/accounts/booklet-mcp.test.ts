@@ -2030,6 +2030,22 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             let current = await successful("context", {});
             assert.equal(current.usage.execution.steps, 2);
             assert.equal(current.usage.execution.reportedElapsedMs, 3000);
+            // Dify's loop stays open while the book waits for the creator: 18 hours for
+            // 105 seconds of work closed a book for good (staging 2026-12-27).
+            const waited = {
+              _id: "bounds-loop" as never,
+              uid: "owner",
+              jobId: "run-v2",
+              id: "node-1",
+              scope: "node",
+              elapsedMs: 65_554_000,
+              cost: null,
+            };
+            await db.collection("aiUsage").insertOne(waited);
+            current = await successful("context", {});
+            assert.equal(current.usage.execution.reportedElapsedMs, 3000);
+            assert.equal(current.usage.canDispatch, true);
+            await db.collection("aiUsage").deleteOne({ _id: waited._id });
             await db
               .collection("aiUsage")
               .updateOne(
@@ -8495,7 +8511,8 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               callId: "repair-again",
               constraints: { variant: "another" },
             };
-            const exhaustedIntent = await successful("begin_work", {
+            // Past the allowance it is refused before it is registered (#251).
+            const refused = await invoke("begin_work", {
               action: "register",
               childRequest: exhausted,
               requestHash: fingerprint(exhausted),
@@ -8503,16 +8520,10 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               correction: correctionMetadata,
               fence: published.fence,
             });
-            assert.equal(
-              (
-                await invoke("begin_work", {
-                  action: "dispatch",
-                  callId: exhausted.callId,
-                  requestHash: fingerprint(exhausted),
-                  fence: exhaustedIntent.fence,
-                })
-              ).isError,
-              true,
+            assert.equal(refused.isError, true);
+            assert.match(
+              JSON.stringify(refused),
+              /Ask the creator what to do with this item/,
             );
             const repairedRevision = await db
               .collection<
