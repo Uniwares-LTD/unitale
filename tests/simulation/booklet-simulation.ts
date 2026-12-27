@@ -1382,7 +1382,14 @@ export function followRules(
   if (registered)
     return registered.dispatchReady
       ? act("Send the registered work.", {
-          ...make(row(registered.targetIds[0])),
+          ...(registered.service === "quality-reviewer"
+            ? service(
+                registered.service,
+                registered.operation,
+                [{ input: { targetIds: registered.targetIds } }],
+                [],
+              )
+            : make(row(registered.targetIds[0]))),
           callId: registered.callId,
         })
       : registered.retryNotBefore

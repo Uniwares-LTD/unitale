@@ -132,6 +132,19 @@ test("booklet fault simulator", async (t) => {
       },
     );
 
+    await journey("a review that fails once is asked for again", async () => {
+      let reviews = 0;
+      const b = await sim.newBook(plan, {
+        fail: ({ service }) =>
+          service === "quality-reviewer" && ++reviews === 1
+            ? "The model timed out."
+            : undefined,
+      });
+      const run = await b.run();
+      assert.equal(run.end, "complete", reasons(run));
+      assert.deepEqual(run.refusals, []);
+    });
+
     // One permanent journey through the changes that break state together: a story change
     // with a rename and a removal, a decision refused half-way, and a change to a picture.
     const playCombo = async () => {
