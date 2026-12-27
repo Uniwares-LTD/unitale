@@ -511,38 +511,60 @@ owner.
 
 Administration → Booklets → **Provision workflow policy** needs the Manager and the
 settings of the current policy, repeated exactly: capacity is fixed per profile revision.
-After a re-registration, **Re-provision** on the earlier row fills them in for you. For a
-fresh environment or a new profile revision, type them into the form from the record below.
+After a re-registration, **Re-provision** on the earlier row fills them in for you, with
+that row's profile revision; repeat it for every profile revision still in use. For a
+fresh environment or a new profile revision, type them into the form from the record
+below, and check that **Preview** shows the profile revision you want.
 
 - Orchestrator ID: `dify-0bdd3f84-ffbc-487f-b6d9-fa47aa427f9a` (Dify app
   "Unitale: Booklet Manager [staging]").
-- Settings, read from the stored policy row (configuration 9) on 2026-12-05. In the form,
-  each canvas and each language is one row: width, height and image type, or tag and
-  direction. To check them
-  against the host, read the row read-only (see below):
+- Settings of profile revision 2, provisioned on 2026-12-27 (configuration 67) for the
+  4-character test book (#251). The Diagnostics API confirmed the revision, retry defaults
+  and image checks; the other values are those given for the form, not read back from the
+  row. In the form, each canvas and each language is one row: width, height and image
+  type, or tag and direction. To check them against the host, read the row read-only (see
+  below):
 
 ```json
 {
   "capacity": {
     "id": "unitale-staging-acceptance",
-    "revision": 1,
+    "revision": 2,
     "maxStoryPages": 4,
     "coverSupported": true,
-    "maxCharacters": 2,
-    "maxLocations": 2,
+    "maxCharacters": 4,
+    "maxLocations": 3,
     "maxPanelsPerPage": 1,
     "maxStyleSamples": 1,
     "canvases": [{ "width": 1024, "height": 1024, "mime": "image/png" }],
     "languages": [{ "tag": "en", "direction": "ltr" }]
   },
   "retryDefaults": { "paidLlm": 1, "paidImage": 0, "nonPaid": 2 },
-  "imageChecks": 2,
+  "imageChecks": 1,
   "reviewer": { "id": "unitale-quality-default", "revision": 1 }
 }
 ```
 
-Update this block in the same change as any new profile revision, retry default,
-image-check setting or reviewer policy.
+Profile revision 1 is also provisioned for configuration 67. It differs only in its size:
+2 characters and 2 locations.
+
+The default Commerce package is `consumption:unitale-staging-acceptance-booklet`. Its
+revision 4, published on 2026-12-27, uses profile revision 2. To go back to the smaller
+size, set the draft to the "Smaller size" values and publish it:
+
+| Product setting            | Now | Smaller size |
+| -------------------------- | --- | ------------ |
+| Execution profile revision | 2   | 1            |
+| Max characters             | 4   | 2            |
+| Max locations              | 3   | 2            |
+| Max image calls            | 19  | 20           |
+| Max text calls             | 120 | 80           |
+
+Provision a profile revision before publishing a package that uses it; otherwise the
+package is unavailable and new booklets cannot start.
+
+Update this record in the same change as any new profile revision, retry default,
+image-check setting, reviewer policy or package size.
 
 `imageChecks` (issue #64, D5) is 1 or 2 and optional; a policy without it, such as one
 provisioned before the field existed, runs one check. With 2, each new picture is
@@ -567,11 +589,8 @@ value decides whether a picture stopped for taking too long is retried (issue #6
 [stopped steps](runs.md#stopped-steps)): at 0 the creator sees that the step cannot be
 tried again; at 1 it is retried once on Continue.
 
-Last provisioned on 2026-12-05 for Manager package 0.3.0 (#59): Preview and Provision
-passed with orchestrator revision 10, configuration revision 11, Manager workflow
-`40c77b8d-c723-403d-805b-fac9c35e1c75`, suite fingerprint
-`7be1ec3fdd5dd0e6ae31f3a6f9c890e6a8058d3335b5df1e4660387b99301cbb` and reviewer
-publication `4722b0d3-51f9-4fd8-8dba-757a1c83cdfc`.
+Last provisioned on 2026-12-27, for both profile revisions, with orchestrator and
+configuration revision 67 and Manager workflow `5fb98439-5465-4ac1-b805-bf400e391963`.
 
 To read the stored settings, run this in a root session on srv1. It only reads and
 prints no connection string:
@@ -585,7 +604,7 @@ const { MongoClient } = require("mongodb");
   await c.connect();
   const db = c.db(process.env.MONGODB_DATABASE || "unitale_staging");
   const rows = await db.collection("bookletWorkflowPolicies")
-    .find({ profileId: "unitale-staging-acceptance", profileRevision: 1 },
+    .find({ profileId: "unitale-staging-acceptance", profileRevision: 2 },
           { projection: { _id: 0, orchestratorId: 1, configurationRevision: 1, capacity: 1, retryDefaults: 1, imageChecks: 1, reviewer: 1 } })
     .sort({ configurationRevision: -1 }).limit(1).toArray();
   console.log(JSON.stringify(rows[0], null, 2));
