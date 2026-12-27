@@ -8007,6 +8007,26 @@ test("booklet exchange", async (t) => {
           assert.equal(paused.next, "pause", brief(paused));
           assert.equal(JSON.parse(paused.result).status, "partial");
           assert.equal(paused.carry, "");
+          // Answers the app cannot read save nothing: after eight, the next one stops the Run
+          // as the guard stops any other steps without progress (#271).
+          const idle = (await production()).checkpoint.idle ?? 0;
+          let answer: any;
+          let sent = 0;
+          do
+            answer = await graph(JSON.stringify({ fence: await fenceNow() }), {
+              reason: "Cut short.",
+              decision: '[{"action":"pause"',
+            });
+          while (++sent < 12 && answer.next !== "pause");
+          assert.equal(sent, 9 - idle, brief(answer));
+          assert.equal(answer.code, "loop_guard");
+          assert.match(JSON.parse(answer.view).text, /made no progress/);
+          // Continue starts counting again.
+          const resumed = await graph(
+            JSON.stringify({ fence: await fenceNow() }),
+            { reason: "Cut short.", decision: '[{"action":"pause"' },
+          );
+          assert.equal(resumed.next, "decide-strong", brief(resumed));
         } finally {
           exchangeResultWait.answerMs = wait;
         }
