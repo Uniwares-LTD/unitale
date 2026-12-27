@@ -7,7 +7,12 @@ export async function register() {
     const { parseDifyConfig } = await import("./lib/config/dify");
     parseDifyConfig(process.env);
     const { parseAssetConfig } = await import("./lib/config/assets");
-    parseAssetConfig(process.env);
+    const { requiredModuleConfigurations } = await import("./lib/project");
+    if (
+      requiredModuleConfigurations.has("assets") ||
+      requiredModuleConfigurations.has("runs")
+    )
+      parseAssetConfig(process.env);
     const { getDatabaseConfig } = await import("./lib/server/database-config");
     getDatabaseConfig();
     const { getAuthConfig } = await import("./lib/server/auth-config");

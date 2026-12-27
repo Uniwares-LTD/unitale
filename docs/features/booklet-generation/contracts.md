@@ -91,7 +91,9 @@ A `quote-revision` result also has `effect` (#309): `redo` and `keep` (story, st
 counts of characters or places and of pages), `redraw` (counts of pictures) and
 `locksNext`, or null on a finished book. The conversation response has `locked`, the
 stages the book can no longer change. Both are read from saved work, for display only,
-and add nothing to the stored model.
+and add nothing to the stored model. Starting the change counts the same redone work again
+for its call allowance, 8 text and 2 image calls per item (`changeAllowances`, see the
+[model](model.md)); neither command takes that count or returns it.
 
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
 `GET /api/booklets?section=default` returns the default package and available
@@ -133,6 +135,16 @@ deleted book records nothing. The audit write goes through the admin access tran
 it also advances the shared `control` access tick. Pictures come from
 `GET /api/admin/booklets/[productionId]/assets/[assetId]` and are not audited one by one.
 No owner session is created, and the stored booklet model is unchanged.
+
+Above the conversation the page shows the book's history (`admin-history.ts`), oldest first:
+the story idea, every question as the owner read it and the answer they gave, each Run's start
+and end, the pause message their page showed, each specialist step, every action the app refused
+with its reason, failed tool calls and workflow stages, and charges. "Problems only" keeps the
+failures. It is read on the same write-refusing view from records that already exist, so it adds
+no collection. Each source is read newest first up to 300 records, and the page names a source
+that was cut. Texts pass `redactEvidence` and stop at 4,000 characters; decision tokens are never
+read. It cannot show what was never stored: a request refused before the book saved anything (a
+failed Start, Continue or answer) and an error inside the owner's browser.
 
 ## Versioning
 

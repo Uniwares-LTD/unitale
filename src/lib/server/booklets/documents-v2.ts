@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { fingerprint } from "../foundation/canonical";
 import { uiPayloadSchema } from "../../contracts/runs";
 import {
   bookletContentV2Schema,
@@ -66,6 +67,19 @@ export const productionV2Schema = productionDocumentSchema
     openRevisionChargeIds: z
       .array(z.string().min(1).max(128))
       .max(8)
+      .optional(),
+    // What each confirmed change added to the book's text and image call limits (#309,
+    // change-allowance.ts), written by revision admission with the items it counted then.
+    // Missing on a production no change started on since: only its package's limits.
+    changeAllowances: z
+      .array(
+        z.strictObject({
+          chargeId: id,
+          items: count,
+          textCalls: count,
+          imageCalls: count,
+        }),
+      )
       .optional(),
     // D21 (#64 R3): the usage totals an exchange checks its limits against, instead of
     // aggregating the usage records on every call. Text, image and non-paid call
@@ -368,6 +382,227 @@ export function onlyAskedForInput(result: unknown) {
         ),
     )
   );
+}
+
+/** Whether an item for one of `subjectIds` failed and made nothing beside a sibling that was
+ * made. The row is `partial`, so it has no retry, and there is no result to correct: only new
+ * work can make it (#251, staging 2026-12-27: one of three character plans came back as
+ * broken JSON and the book paused). */
+export function failedBesideMade(
+  previous: {
+    status: string;
+    requestPayload?: unknown;
+    resultPayload?: unknown;
+  },
+  subjectIds: string[],
+) {
+  return (
+    previous.status === "partial" &&
+    askedForInputAbout(previous, subjectIds, { orFailed: true }) &&
+    !askedForInputAbout(previous, subjectIds)
+  );
+}
+
+/** Whether `previous` failed for `subjectIds` and the creator has answered something else
+ * since: the answers travel in the request, so its retry is a changed request, and a failed
+ * result has no finding to correct. The new request is a first attempt (#251, review of
+ * #369). A subject that failed beside one a sibling item made counts too. One change of
+ * answers gives one new attempt with its own retries, inside the book's caps. */
+export function failedBeforeAnswers(
+  previous: {
+    status: string;
+    requestPayload?: unknown;
+    resultPayload?: unknown;
+  },
+  row: { requestPayload?: unknown },
+  subjectIds: string[],
+) {
+  const answers = (payload: unknown) =>
+    fingerprint(
+      (payload as { constraints?: { creatorAnswers?: unknown } } | undefined)
+        ?.constraints?.creatorAnswers ?? null,
+    );
+  return (
+    (previous.status === "failed" ||
+      askedForInputAbout(previous, subjectIds, { orFailed: true })) &&
+    answers(previous.requestPayload) !== answers(row.requestPayload)
+  );
+}
+
+/**
+ * What a cast or locations made again for the whole book leaves as it is. The planner returns
+ * only what changed (its rules for a revise), while the app registers the roster and every
+ * description with that call. Without this a part it left out was asked for again, could
+ * never be saved, and the book paused (#251, staging 2026-12-26, run d861a86d). So a part
+ * left out keeps its content, now made from the current story, and is reviewed like the rest.
+ * Null when there is nothing to keep, or when the work was asked for that subject by itself:
+ * a change to one character may not be dropped silently, also when it is sent as a cast made
+ * afresh (`constraints.mustDescribe`).
+ */
+export function keptContent(
+  work: { operation: string; status: string; requestPayload?: unknown },
+  proposals: { kind?: string; subjectId?: string }[],
+  target: { subjectId: string; kind: string },
+  current: unknown,
+  subjects: {
+    id: string;
+    kind: string;
+    artifacts?: { kind: string; acceptedRevisionId?: string | null }[];
+  }[],
+) {
+  const kind = { cast: "character", locations: "location" }[work.operation];
+  const request = z
+    .object({
+      items: z.array(
+        z.object({
+          targetId: z.string().optional(),
+          targetIds: z.array(z.string()).optional(),
+        }),
+      ),
+      constraints: z
+        .object({ mustDescribe: z.array(z.string()).optional() })
+        .optional(),
+    })
+    .safeParse(work.requestPayload);
+  const content = z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("roster"), subjectIds: z.array(z.string()) }),
+      z.object({ kind: z.literal("description") }).catchall(z.json()),
+    ])
+    .safeParse(current);
+  if (
+    !kind ||
+    !request.success ||
+    !content.success ||
+    content.data.kind !== target.kind ||
+    !["succeeded", "partial"].includes(work.status)
+  )
+    return null;
+  const is = (id: string | undefined, wanted: string) =>
+    subjects.some((s) => s.id === id && s.kind === wanted);
+  if (content.data.kind === "roster") {
+    if (proposals.some((p) => p.kind === "roster")) return null;
+    // Only this call's kind, as a planner's roster is: saving keeps the other kind. A
+    // subject described for the first time joins the list. One with an accepted description
+    // that is not listed was taken out by an earlier change: describing it again, as every
+    // described subject is, does not bring it back (review of #393).
+    const described = (id: string) =>
+      subjects.some(
+        (s) =>
+          s.id === id &&
+          s.artifacts?.some(
+            (a) => a.kind === "description" && a.acceptedRevisionId,
+          ),
+      );
+    const listed = [
+      ...content.data.subjectIds,
+      ...proposals.map((p) => p.subjectId ?? "").filter((id) => !described(id)),
+    ].filter((id) => is(id, kind));
+    return { kind: "roster" as const, subjectIds: [...new Set(listed)] };
+  }
+  const wholeBook = request.data.items.some((item) => {
+    const named = [item.targetId, ...(item.targetIds ?? [])];
+    return (
+      named.includes(target.subjectId) && named.some((id) => is(id, "book"))
+    );
+  });
+  if (
+    !is(target.subjectId, kind) ||
+    !wholeBook ||
+    request.data.constraints?.mustDescribe?.includes(target.subjectId) ||
+    askedForInputAbout(work, [target.subjectId], { orFailed: true })
+  )
+    return null;
+  return content.data;
+}
+
+/** Whether the planner's checks refused an item for naming a subject the revision did not
+ * hold: a changed story may need a new character or place, which only a cast or locations
+ * made afresh may name (#251, four times in staging run 3bf40527). */
+export function namedBeyondRevision(result: unknown) {
+  const items = z
+    .object({ items: z.array(z.object({ limitations: z.array(z.string()) })) })
+    .safeParse(result);
+  return (
+    items.success &&
+    items.data.items.some((item) =>
+      item.limitations.some((text) => text.includes("Revision escaped target")),
+    )
+  );
+}
+
+/** Whether a cast or locations proposed nothing for a subject it was not asked for by
+ * itself: one without any version yet still needs its own first attempt (#251). */
+export function leftOutOfWhole(
+  work: {
+    operation: string;
+    requestPayload?: unknown;
+    resultPayload?: unknown;
+  },
+  subjectId: string,
+) {
+  if (!["cast", "locations"].includes(work.operation)) return false;
+  const request = z
+    .object({
+      items: z.array(
+        z.object({
+          targetId: z.string().optional(),
+          targetIds: z.array(z.string()).optional(),
+        }),
+      ),
+    })
+    .safeParse(work.requestPayload);
+  const result = z
+    .object({
+      items: z.array(
+        z.object({ proposals: z.array(z.object({ subjectId: z.string() })) }),
+      ),
+    })
+    .safeParse(work.resultPayload);
+  return (
+    request.success &&
+    result.success &&
+    !request.data.items.some((item) => {
+      const named = item.targetIds ?? [item.targetId];
+      return named.length === 1 && named[0] === subjectId;
+    }) &&
+    !result.data.items.some((item) =>
+      item.proposals.some((p) => p.subjectId === subjectId),
+    )
+  );
+}
+
+/** The subjects a cast or locations result describes that are not indexed yet, with the name
+ * it gives each. One it only lists may be of the other kind, which an index cannot undo. */
+export function newSubjects(
+  work: { operation: string; resultPayload?: unknown },
+  subjects: { id: string }[],
+) {
+  const found = new Map<string, string>();
+  if (!["cast", "locations"].includes(work.operation)) return found;
+  const result = z
+    .object({
+      items: z.array(
+        z.object({
+          proposals: z.array(
+            z.object({
+              subjectId: z.string(),
+              content: z.object({
+                name: z.string().optional(),
+                subjectIds: z.array(z.string()).optional(),
+              }),
+            }),
+          ),
+        }),
+      ),
+    })
+    .safeParse(work.resultPayload);
+  for (const { subjectId, content } of result.success
+    ? result.data.items.flatMap((item) => item.proposals)
+    : [])
+    if (!content.subjectIds && !subjects.some((s) => s.id === subjectId))
+      found.set(subjectId, content.name || subjectId);
+  return found;
 }
 
 /** Whether every item of `work` for one of `subjectIds` only asked for input, though a

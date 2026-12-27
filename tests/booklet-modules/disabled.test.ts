@@ -79,3 +79,36 @@ test("disabled booklets module refuses every application and admin entry point",
     );
   assert.deepEqual(touched, []);
 });
+
+test("#325: the library lists the deleted books during a search too", async () => {
+  const deleted = [{ id: "p", title: "Gone", recoverUntil: new Date(0) }];
+  const stub = () => null;
+  // The real one needs React's client build, which this test's condition leaves out.
+  mock.module("next/navigation", { exports: { notFound: stub } });
+  mock.module("next-intl/server", {
+    exports: { getTranslations: async () => String },
+  });
+  mock.module("../../src/lib/server/session.ts", {
+    exports: { pageSession: async () => ({}) },
+  });
+  mock.module("../../src/lib/server/booklets/application-request.ts", {
+    exports: {
+      requestBookletApplication: () => ({
+        picker: async () => ({ rows: [], next: null }),
+        library: async () => new Map(),
+        deletedBooks: async () => deleted,
+      }),
+    },
+  });
+  mock.module("../../src/components/page-messages.tsx", {
+    exports: { PageMessages: stub },
+  });
+  mock.module("../../src/project/booklets/book-library.tsx", {
+    exports: { BookLibrary: stub },
+  });
+  const { default: Page } = await import("../../src/app/books/page");
+  for (const search of ["", "lantern"]) {
+    const page = await Page({ searchParams: Promise.resolve({ search }) });
+    assert.deepEqual(page.props.children.props.deleted, deleted, search);
+  }
+});

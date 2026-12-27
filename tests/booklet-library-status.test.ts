@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  deleteBlock,
   libraryStatus,
   type BookletConversation,
 } from "../src/project/booklets/application-contract";
@@ -14,6 +15,13 @@ const base = {
 } as unknown as BookletConversation;
 const turn = (status: string) =>
   ({ status }) as BookletConversation["turns"][number];
+
+test("#325: the delete dialog tells a waiting question from running work", () => {
+  assert.equal(deleteBlock("needs-answer"), "question");
+  assert.equal(deleteBlock("working"), "working");
+  for (const status of ["ready", "paused", "in-progress"] as const)
+    assert.equal(deleteBlock(status), null, status);
+});
 
 test("library cards tell a waiting question from work in progress", () => {
   const status = (c: Partial<BookletConversation>) =>

@@ -321,6 +321,10 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   what would change the work (a general rule). The checkpoint keeps the creator's last 6 answers
   as data and a started change as `humanInteraction.change`: recording what was answered or started
   is not deciding what to ask, so D22 holds (the app names no question due and holds no flag).
+  One exception, decided on [#251](https://github.com/Uniwares-LTD/unitale/issues/251): when an item's
+  corrections are used up, the app refuses another one with "Ask the creator what to do with this
+  item". The refusal names the way out of a dead end; the prompt still writes and sends the
+  question. The app only checks its form: asked alone, with one version behind "keep".
   The three default creator checkpoints (story, style, characters; owner decision
   2026-12-19) and their "finish without more questions" option are prompt text too: the
   app requires no approval and stores no "skip checkpoints" flag.

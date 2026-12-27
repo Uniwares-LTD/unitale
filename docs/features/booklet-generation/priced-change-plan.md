@@ -183,4 +183,11 @@ shows the price. The revision runs only after the creator confirms.
    change redoes, what stays and what locks next, from the app's saved work; typed text
    after a lock is an ordinary answer with a hint about a new paid version; each checkpoint
    says what locks. It follows what cites what, so it is the expected work, not a limit on
-   it. Not built: a text and image allowance for each confirmed change, whose size is open.
+   it.
+7. Built 2026-12-25 from the owner decisions of 2026-12-23 and 2026-12-25 (#309): each
+   confirmed change brings its own calls, 8 text and 2 image for each item it redoes, counted
+   by the app when the change starts ([model](model.md)). The price does not change. The two
+   numbers are estimates from today's limits, one more try for a picture and four reviewed
+   tries at a text, to be corrected from real use. A page's drawing instructions and picture
+   reviews together, or a story with several documents, can need more than 8 text calls; the
+   rest comes from what the book has left.

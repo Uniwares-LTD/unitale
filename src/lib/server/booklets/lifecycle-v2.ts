@@ -11,6 +11,8 @@ import {
   getConsumptionOrder,
 } from "../commerce/orders";
 import { bookletContext, bookletConflict } from "./context";
+import { changeAllowance } from "./change-allowance";
+import { redoneItems } from "./change-scope";
 import { id } from "./documents";
 import {
   revisionRequestSchema,
@@ -206,6 +208,9 @@ export function bookletLifecycleV2(
           // The server's own continuation never clears a stop flagged since it looked.
           if (options.refuseStopped && live.stopRequested)
             throw bookletConflict("The booklet was stopped.");
+          // The new Run counts its limits from the records first: the saved totals (D21)
+          // may be older than the last Run's end, and would pause it once more.
+          delete live.usage;
           // Saved with the flow, so a resume after a refused start keeps it.
           if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
           else delete live.pendingLateReply;
@@ -299,6 +304,15 @@ export function bookletLifecycleV2(
               : []),
             live.revisionChargeId,
           ].slice(-8);
+          // #309: the change brings its own calls, for the work it redoes in the book as it
+          // stands now. A repeated start never gets here: its flow is already saved.
+          live.changeAllowances = [
+            ...(live.changeAllowances ?? []),
+            changeAllowance(
+              live.revisionChargeId,
+              await redoneItems(db, actor.uid, live, value, session),
+            ),
+          ];
           live.lifecycleState = "in-progress";
           // D23: this paying transaction checked the account; a new Run starts unflagged.
           delete live.stopRequested;

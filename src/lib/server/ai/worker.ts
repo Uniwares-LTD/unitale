@@ -125,6 +125,60 @@ function usageCovered(
 /** How often a followed job's open steps are checked against their limits. */
 export const STEP_CHECK_MS = 1000;
 
+/** One poll in this many still streams, in case an earlier stream missed an event. */
+const WAITING_REPLAY_POLLS = 60;
+/** After an answer, a resumed branch may ask again before the next poll sees it run. */
+const ANSWER_SETTLE_MS = 120_000;
+
+/**
+ * The recorded questions a paused Run waits for, or none when a stream may still
+ * bring something new: the Run was last seen running, an attempt failed, an answer is on its way or
+ * recent, a question expired, or a question's form was not stored yet.
+ */
+async function awaitedQuestions(
+  db: Db,
+  job: AiJob,
+  now: Date,
+  storesForms: boolean,
+): Promise<string[]> {
+  // A failed attempt keeps the paused status, though the Run may have moved on.
+  if (job.status !== "paused" || job.failure || job.failureDetail) return [];
+  const decisions = await db
+    .collection<import("../runs/service").Decision>("runDecisions")
+    .find({
+      // The owner and logical Run select the collection's index.
+      uid: job.uid,
+      logicalId: job.run!.logicalId,
+      jobId: job._id,
+      $or: [
+        { status: { $in: ["pending", "submitting", "unknown"] } },
+        {
+          status: "submitted",
+          updatedAt: { $gt: new Date(now.getTime() - ANSWER_SETTLE_MS) },
+        },
+      ],
+    })
+    .project<{
+      _id: string;
+      status: string;
+      applicationWait?: boolean;
+      form?: { expiration_time?: number | null };
+    }>({ status: 1, applicationWait: 1, "form.expiration_time": 1 })
+    .toArray();
+  return decisions.every(
+    (d) =>
+      d.status === "pending" &&
+      !d.applicationWait &&
+      (d.form || !storesForms) &&
+      !(
+        d.form?.expiration_time &&
+        d.form.expiration_time * 1000 <= now.getTime()
+      ),
+  )
+    ? decisions.map((d) => d._id)
+    : [];
+}
+
 type AiUsageFields = Partial<Record<(typeof usageFields)[number], unknown>> & {
   _id: string;
 };
@@ -482,6 +536,16 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
       await flushStages();
     }
   }
+  /** Whether the paused Run only waits for an answer, so a poll needs no stream. */
+  async function waitsForAnswer() {
+    const questions = () =>
+      awaitedQuestions(db, job!, now(), !!(deps.storeForm && provider?.form));
+    const waiting = await questions();
+    if (!waiting.length || !deps.formStored) return waiting.length > 0;
+    // A replay also submits a reply the owner sent early (#64), so do that here.
+    for (const id of waiting) await deps.formStored(job!, id);
+    return (await questions()).length > 0;
+  }
   async function defer(
     failure: string,
     review = false,
@@ -549,14 +613,22 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
   }
   async function finish(execution: ProviderExecution) {
     if (["running", "paused"].includes(execution.status)) {
+      const recovered =
+        streamed &&
+        execution.status === "paused" &&
+        !!(job!.failure || job!.failureDetail);
       job = await patchAiJob(
         db,
         job!,
         {
           status: execution.status as "running" | "paused",
           execution,
+          // A stream that reached the pause made up for the failed attempt.
+          ...(recovered ? { failure: null } : {}),
         },
         now(),
+        undefined,
+        recovered ? ["failureDetail"] : [],
       );
       let eligibleAt: Date | void = undefined;
       if (
@@ -739,6 +811,7 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     }
     provider = await deps.provider(job);
     let outcome: ProviderOutcome<ProviderExecution>;
+    let waiting = false;
     const starting = job.status === "queued";
     if (job.responder && starting) {
       const parent = await aiJobs(db).findOne({ _id: job.responder.parentId });
@@ -877,14 +950,27 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
             jobId: job._id,
             status: { $in: ["unknown", "submitting"] },
           })));
-      outcome =
+      const follows =
         job.run &&
         provider.stream &&
         state.kind === "ok" &&
         !job.cancelRequested &&
-        needsReplay
-          ? await follow(job.runId)
-          : state;
+        needsReplay;
+      // A stream would only repeat the Run's history and hold a worker slot.
+      // Saving an answer makes the job due at once, so polling is enough.
+      outcome = state;
+      if (
+        follows &&
+        state.kind === "ok" &&
+        state.value.status === "paused" &&
+        job.attempts % WAITING_REPLAY_POLLS !== 0
+      )
+        // Like a stream, this renews the lease and checks the step limits.
+        await timed(async () => {
+          waiting = await waitsForAnswer();
+          return state;
+        });
+      if (follows && !waiting && !stepStop) outcome = await follow(job.runId);
       // Historical replay snapshots cannot replace confirmed termination.
       if (terminal) outcome = state;
     } else {
@@ -895,7 +981,11 @@ export async function processOneAiJob(db: Db, deps: AiWorkerDependencies) {
     job = (await aiJobs(db).findOne({ _id: job._id, lease: job.lease })) ?? job;
     // A step stopped at its limit: read the run's state at once instead of
     // waiting for the next attempt (#64, checkpoint 7).
-    if (stepStop && job.runId && outcome.kind !== "ok")
+    if (
+      stepStop &&
+      job.runId &&
+      ((!starting && !streamed) || outcome.kind !== "ok")
+    )
       outcome = await provider.retrieve(job.runId, deps.signal);
     if (outcome.kind === "ok") {
       await persistAiEvent(

@@ -112,6 +112,8 @@ const stepEvents: readonly DiagnosticEvent[] = [
   "booklet-step-untimed",
   // Unfinished picture originals removed by the storage sweep: a count only (#64, K4).
   "booklet-storage-swept",
+  // Deleted books erased after their 30 days: a count only (#325).
+  "booklet-books-erased",
   // The server continued a Run that ended at its step budget, or declined to, by reason (#64, K8).
   "booklet-auto-continued",
   "booklet-auto-continue-refused",

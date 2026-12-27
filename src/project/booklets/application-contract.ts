@@ -3,6 +3,7 @@ import {
   bookStages,
   doneLines,
   pauseMessages,
+  type PauseMessage,
   stepLines,
   storyboardGroups,
 } from "./page-progress";
@@ -101,6 +102,10 @@ export const bookletProductionCommandSchema = z.discriminatedUnion("action", [
   // Finishing as is (owner decision 2026-12-22): at the book-limit pause, the owner ends
   // the book with its accepted pages; nothing runs and nothing is charged.
   z.strictObject({ action: z.literal("finish"), key }),
+  // #325: the owner deletes the whole book (every version), or brings it back within
+  // 30 days. Both are repeatable without a key: the second press changes nothing.
+  z.strictObject({ action: z.literal("delete") }),
+  z.strictObject({ action: z.literal("restore") }),
   // The owner's typed reply to one conversation turn (checked against it).
   z.strictObject({
     action: z.literal("reply"),
@@ -200,6 +205,11 @@ export const bookletRetryResultSchema = z.object({
   // Null when the active Manager resumes from its own retry wait.
   continued: bookletRunReferenceSchema.nullable(),
 });
+// #325: the last moment a deleted book can be brought back; null once it is back.
+export const bookletDeletionResultSchema = z.object({
+  recoverUntil: z.string().nullable(),
+});
+export type BookletDeletionResult = z.infer<typeof bookletDeletionResultSchema>;
 // Why a version cannot start a page edit or a new version right now (#41):
 // a newer version of the book has started, or the other change is running.
 // Null: allowed (other rules, such as allowances, still apply).
@@ -415,7 +425,7 @@ export const bookletConversationSchema = z.object({
   // The Manager's own words when it paused on purpose: model text, shown as data.
   // The server caps it at the same length (pauseReasonMax in page-state.ts).
   pauseReason: z.string().max(500).nullable().default(null),
-  // The Run only ran out of steps and the server has not yet continued or refused it: the
+  // The Run only ran out of steps, or crashed, and the server has not yet continued or refused it: the
   // page shows the book carrying on, not a pause (#64, K8).
   autoContinue: z.boolean().default(false),
   // At the book-limit pause: the book can be finished as it is, with its accepted pages
@@ -490,7 +500,17 @@ export const bookletConversationSchema = z.object({
   change: z
     .object({
       category,
-      subjects: z.array(z.object({ id, label: z.string() })).max(100),
+      // soldOut: no included change is left for it and none can be bought.
+      subjects: z
+        .array(
+          z.object({
+            id,
+            label: z.string(),
+            soldOut: z.boolean().default(false),
+          }),
+        )
+        .max(100),
+      soldOut: z.boolean().default(false),
     })
     .nullable()
     .default(null),
@@ -551,6 +571,31 @@ export function conversationPaused(c: BookletProgress) {
   );
 }
 /**
+ * The pause the owner's page shows now, or null: `book-conversation.tsx` applies the same
+ * rule. `pause` alone is not enough, because the server fills it in for every ended Run.
+ */
+export function shownPause(
+  c: BookletProgress &
+    Pick<
+      BookletConversation,
+      "state" | "pause" | "pauseReason" | "autoContinue"
+    >,
+): {
+  message: PauseMessage | "expired" | "stopped";
+  reason: string | null;
+} | null {
+  // The owner's page shows a charge problem first, also on a finished book.
+  if (c.charge === "failed") return { message: "charge-failed", reason: null };
+  if (c.charge === "confirming" || c.activity === "confirming") return null;
+  if (!conversationPaused(c)) return null;
+  if (c.turns.at(-1)?.status === "expired")
+    return { message: "expired", reason: null };
+  if (c.state !== "in-progress") return { message: "stopped", reason: null };
+  // The server is about to continue this book by itself.
+  if (c.autoContinue) return null;
+  return { message: c.pause ?? "general", reason: c.pauseReason };
+}
+/**
  * Whether the book page shows its reply box. A paused book shows it only at an expired
  * question, which is answered late there, also when a change reopened a finished book
  * (G23): the notice above says to write the answer below.
@@ -584,6 +629,16 @@ export function libraryStatus(c: BookletProgress): BookletLibraryStatus {
   )
     return "working";
   return c.completed ? "ready" : "in-progress";
+}
+/**
+ * #325: why a card's book cannot be deleted now: its question waits for the owner's
+ * answer, or work is running. Null: nothing known; the server still decides.
+ */
+export function deleteBlock(
+  status: BookletLibraryStatus,
+): "question" | "working" | null {
+  if (status === "needs-answer") return "question";
+  return status === "working" ? "working" : null;
 }
 export const bookletReplyResultSchema = z.object({
   // "held": kept until the native question exists, then submitted (#64).

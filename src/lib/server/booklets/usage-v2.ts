@@ -481,8 +481,9 @@ async function reportedBounds(
       current.summary = larger(current.summary, number(row.elapsedMs));
       continue;
     }
-    // Container/tool durations can include nested nodes. A node maximum is a
-    // known lower bound until a whole-execution duration becomes available.
+    // Container/tool durations can include nested nodes, and a loop's also the time
+    // the book waited for the creator. A node maximum stands in only until the
+    // execution's own duration, which leaves that waiting out, becomes available.
     current.nodes = larger(current.nodes, number(row.elapsedMs));
     const stages = stagesByJob.get(row._id.jobId) ?? new Set<string>();
     for (const id of row.ids) stages.add(JSON.stringify(id ?? null));
@@ -494,8 +495,7 @@ async function reportedBounds(
   for (const value of elapsedByJob.values())
     if (value.nodes !== null || value.summary !== null)
       reportedElapsedMs =
-        (reportedElapsedMs ?? 0) +
-        Math.max(value.nodes ?? 0, value.summary ?? 0);
+        (reportedElapsedMs ?? 0) + (value.summary ?? value.nodes ?? 0);
   return { steps, reportedElapsedMs };
 }
 
@@ -702,5 +702,37 @@ export function refreshBookletUsageV2(
     });
   });
   refreshes.add(work);
+  const before = running.get(productionId);
+  const both = before ? Promise.all([before, work]) : work;
+  running.set(productionId, both);
   void work.finally(() => refreshes.delete(work));
+  void both.finally(() => {
+    if (running.get(productionId) === both) running.delete(productionId);
+  });
+}
+
+/** The refreshes still running in this process, by production. */
+const running = new Map<string, Promise<unknown>>();
+/** No longer than a transaction run twice would cost. */
+const refreshWaitMs = 1000;
+/**
+ * Waits for the production's running refresh. Its write lands on the row an exchange's
+ * transaction replaces: when they overlap, the database refuses the transaction at its
+ * last write and all of it runs again.
+ */
+export async function usageRefreshed(productionId: string) {
+  const work = running.get(productionId);
+  if (!work) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    work,
+    new Promise((resolve) => {
+      timer = setTimeout(() => {
+        // One that hangs is waited for once, not by every later exchange.
+        if (running.get(productionId) === work) running.delete(productionId);
+        resolve(undefined);
+      }, refreshWaitMs);
+    }),
+  ]);
+  clearTimeout(timer);
 }

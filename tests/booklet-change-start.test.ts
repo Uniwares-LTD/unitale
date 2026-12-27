@@ -20,7 +20,7 @@ const asked = {
     text: "Make the fox blue.",
   },
 };
-const scope = { category: "story" as const, subjects: [] };
+const scope = { category: "story" as const, subjects: [], soldOut: false };
 
 test("Confirm at an open question sends the accepted price for its scope", () => {
   assert.deepEqual(changeStartCommand(null, scope, quote, asked), {

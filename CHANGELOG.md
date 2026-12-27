@@ -20,13 +20,51 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Changes
 
-- **No bytes in MongoDB outside local work**: the web app and the AI worker refuse to
-  start with `ASSET_STORE=mongo` (or unset) when `APP_ENV` is not `local`. The
-  deployment tooling requires `ASSET_STORE=s3`, the public `ASSET_S3_ENDPOINT`,
-  `ASSET_S3_REGION` and `ASSET_S3_BUCKET` in the profile and the two `ASSET_S3_*`
-  credentials on the host, and names any missing one. New projects get `s3` in their
-  staging and production profiles with those three settings empty. The Redis container
-  runs with `maxmemory` 256 MB, `noeviction` and a 320 MB limit.
+- **Answered questions leave the unread count**: when a Run question is answered, its
+  "needs your attention" notification is marked read, and one that was not delivered
+  yet no longer arrives. Other open questions stay unread.
+- **Runtime packages**: Next.js 16.4.6, MongoDB driver 7.9.1, Firebase 13.5.1 and zod
+  4.6.7. The driver no longer applies its per-operation `timeoutMS`, so database time
+  limits go through the new `src/lib/server/db-time.ts`: `readLimit` for reads and
+  `writeWithin` for writes, with the previous limits. Creating a diagnostic grant keeps
+  one limit for the whole transaction, and reports an unknown outcome if it runs out.
+  Next.js no longer sends `Content-Length` on route-handler responses, so a browser
+  cannot show a download percentage.
+- **Node.js 24.24.0**: the app image, workers, CI and local pins move from 24.16.0 and pick
+  up the security releases in between. `engines` still accepts 24.x.
+- **Development packages**: `mongodb-memory-server` 12.1.0, the `shadcn` CLI 4.24.1 and
+  refreshed transitive tools. `package.json` now sets the test database to MongoDB 8.2.6,
+  because version 12 changes its default.
+- **Test databases**: failed and interrupted test runs no longer fill Temp with
+  `mongo-mem-*` folders. `scripts/mongo-guard.mjs` deletes them when a run ends, ends a test
+  file that leaves its database running, and at the next start removes the folders of killed
+  runs. Add `--require ./scripts/mongo-guard.mjs` to a derived project's own commands that
+  run account tests.
+- **Notes sample test**: the ownership test no longer fails now and then on a busy
+  computer. Each forbidden attempt starts inside its own assertion.
+- **Object store outside local work** ([ADR 0001](docs/decisions/0001-binary-data-in-object-storage.md)):
+  the app, the payment worker and the AI worker refuse the MongoDB byte store (set or
+  unset) unless `APP_ENV` is local or unset, naming `ASSET_STORE=s3` and never a value.
+  The tracked staging and production profiles select `ASSET_STORE=s3`; staging names
+  Unibase's own bucket, and production leaves `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and
+  `ASSET_S3_BUCKET` empty. The release checks name
+  any missing setting, and require the host's `ASSET_S3_ACCESS_KEY_ID` and
+  `ASSET_S3_SECRET_ACCESS_KEY` before the profile merge. `prepare-host.py`,
+  `staging-setup.py` (new hosts: two protected credential files) and `provision.py` accept
+  and require `s3`; the project initializer writes `s3` for shared profiles. Legacy MongoDB
+  bytes stay readable. The checks apply only to projects whose modules use the store
+  (`files`, or `runs` with `credits`). `config.py` takes an explicit `--host-only` flag, and
+  tracked profile JSON with a repeated key is rejected naming the key. Redis runs with
+  `--maxmemory 64mb --maxmemory-policy noeviction` and a 96 MB container limit
+  (rate-limit counters only). Also documents Redis sizing, the by-hand route for
+  before-release migrations where an environment has no recovery set-up and guidance on
+  workflow prompts for projects that author LLM workflows.
+
+- **Agent guidance**: the repository adapter covers account tests on small computers and
+  without a `python` command, reading every page of a list, and keeping warnings, help
+  text and unsaved input when a screen is redesigned. It also explains how to read a
+  `validate:changed` result, how to run it on a small computer and how to prove a change
+  to the template.
 - **Agent command gates**: agent clients no longer prompt for `git push`,
   `git branch -D`, `gh pr merge`, `gh pr create`, `gh pr review`, `gh pr close`, `gh pr reopen` or
   `gh project item-archive`, following the shared Handbook gate list.
@@ -228,12 +266,30 @@ release needs no action. Keep unreleased work under `## Unreleased` until releas
 
 ### Upgrade notes
 
-Object storage: before the next release of a project that still runs on the Mongo byte
-store, create a private bucket and a credential for it, set `ASSET_STORE=s3` and the three
-public `ASSET_S3_*` settings in `deploy/environments/<env>.json`, and put
-`ASSET_S3_ACCESS_KEY_ID` and `ASSET_S3_SECRET_ACCESS_KEY` in the host's `runtime.env`.
-New projects: create the bucket and credential before the first staging step; the setup helper and release fail until the three public settings are filled and the two credential files exist.
-Data already in MongoDB is not moved. The Redis limit rises by 192 MB: check the host's memory.
+Runtime packages: in project code that calls the MongoDB driver, replace the `timeoutMS`
+option, which now has no effect. Use `readLimit(ms)` for reads and `writeWithin(ms, …)` for
+writes from `src/lib/server/db-time.ts`, and `timeLimitReached` instead of matching the
+driver's timeout error names. Give a transaction one limit around `withTransaction`, as
+`grant-store.ts` does. Firebase 13 changes only its AI Logic API, which the template does
+not use; check project code that does. No data or configuration change.
+
+Object store (action needed before the next release of each shared environment): create a
+private bucket and a credential scoped to it; set `ASSET_S3_ENDPOINT`, `ASSET_S3_REGION` and
+`ASSET_S3_BUCKET` in `deploy/environments/staging.json` (and `production.json`) by a reviewed
+change; put `ASSET_S3_ACCESS_KEY_ID` and `ASSET_S3_SECRET_ACCESS_KEY` in the host's private
+`runtime.env` (new hosts: the two protected files named in the deployment guide). Until then a
+release stops at the profile or host check naming the missing setting and the running release
+is untouched. A project without the `files` module and without `runs` plus `credits` needs no
+bucket; its profiles and host need no change. Existing MongoDB bytes stay readable; check
+whether an environment holds any and record the result; nothing is migrated. A project that is
+already on `s3` keeps its own `ASSET_S3_*` values: after the merge, check that its
+`deploy/environments/*.json` still hold them (a conflicting merge must not leave a repeated key;
+the tooling now rejects one, naming it) and run the release preflight on the merged profile.
+Keep local on `mongo`. Deployment scripts that call `config.py` themselves must pass `--host-only`
+for the pre-merge check (two arguments now mean the full check). Review `deploy/compose.yml` (Redis memory) against
+your own use of Redis and raise `--maxmemory` and the container limit together if you store
+more than counters. Derived-project code that calls `parseAssetConfig` with a non-local
+`APP_ENV` and no `s3` now throws.
 
 Publish reviewed Handbook and regenerate consumer references, then publish compatible
 Infrastructure/application artifacts and update immutable executor/source pins. Install

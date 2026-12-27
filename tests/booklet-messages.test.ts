@@ -19,3 +19,8 @@ test("the book price line agrees with the number of credits", () => {
   assert.equal(price("ar", 12), "يستخدم 12 رصيدًا. لديك 12.");
   assert.equal(price("ar", 100), "يستخدم 100 رصيد. لديك 12.");
 });
+
+test("#325: the message after a delete names the list as its heading does", () => {
+  for (const { ui } of [en, ar])
+    assert.ok(ui.m501754bfa8da.includes(ui.m90a0c00f7933));
+});

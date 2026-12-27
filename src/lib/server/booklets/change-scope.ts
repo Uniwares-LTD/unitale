@@ -24,6 +24,18 @@ export type ChangeScope = {
   category: ChangeCategory;
   subjects: { id: string; label: string }[];
 };
+/** A proposal's scope as the page shows it: what no included change is left for and none can
+ * be bought (#251). */
+export type OfferedScope = {
+  category: ChangeCategory;
+  subjects: { id: string; label: string; soldOut: boolean }[];
+  soldOut: boolean;
+};
+type Gate = BookletView["gates"][number] & {
+  /** Subjects with no included change left, when none can be bought; null is the whole
+   * category (#251). */
+  soldOut: (string | null)[];
+};
 /** Why the app cannot price a proposed change (G21); the Manager passes it on. */
 export type ChangeProblem =
   "change-finished" | "change-locked" | "change-not-offered" | "change-target";
@@ -38,7 +50,7 @@ export async function bookletRevisionGates(
   ownerId: string,
   p: Production,
   session?: ClientSession,
-): Promise<BookletView["gates"]> {
+): Promise<Gate[]> {
   const order = await db
     .collection<{
       _id: string;
@@ -64,7 +76,7 @@ export async function bookletRevisionGates(
   const closed =
     p.lifecycleState === "closed" ||
     (p.expiresAt !== null && p.expiresAt <= new Date());
-  const gates: BookletView["gates"] = [];
+  const gates: Gate[] = [];
   for (const allowance of order.value.terms.allowances) {
     const category = allowance.category;
     if (!["story", "style", "reference", "page"].includes(category)) continue;
@@ -91,6 +103,20 @@ export async function bookletRevisionGates(
         bookletStageLocked(p, stage),
       included,
       extraCredits: allowance.extraCredits,
+      soldOut:
+        allowance.extraCredits === null
+          ? subjects
+              .filter(
+                (subject) =>
+                  used.filter(
+                    (u) =>
+                      u.category === category &&
+                      (allowance.unit === "request" ||
+                        u.subjectId === subject?.id),
+                  ).length >= allowance.included,
+              )
+              .map((subject) => subject?.id ?? null)
+          : [],
     });
   }
   return gates;
@@ -116,18 +142,17 @@ function categoryOf(subject: Subject, artifact: Artifact) {
 }
 
 /**
- * #309, point 4: what confirming this change redoes, what stays and what locks next. The
- * change's own work, then everything saved in this book that was made from it; locked
- * stages are left out. It is the expected work, not a limit on the Manager. Work an earlier version made cites that version, so it counts
- * only when the change names it. Display only; null on a finished book.
+ * The saved work a change redoes: its own, then everything in this book that was made from
+ * it. Locked stages are left out. Work an earlier version made cites that version, so it
+ * counts only when the change names it.
  */
-export async function changeEffect(
+async function redoneWork(
   db: Db,
   ownerId: string,
   p: Production & Pick<ProductionV2, "_id">,
   scope: { category: ChangeCategory; subjects: readonly string[] },
-): Promise<BookletChangeEffect | null> {
-  if (p.currentManifestRevisionId !== null) return null;
+  session?: ClientSession,
+) {
   const locked = lockedStages(p);
   const saved = p.subjects.flatMap((subject) =>
     subject.artifacts
@@ -164,13 +189,17 @@ export async function changeEffect(
         productionId: p._id,
         _id: { $in: open.map((o) => String(o.artifact.currentRevisionId)) },
       },
-      { projection: { "sources.artifactId": 1 } },
+      { projection: { "sources.artifactId": 1 }, session },
     )
     .toArray();
   const sources = new Map(
     rows.map((row) => [row._id, row.sources.map((s) => s.artifactId)]),
   );
-  for (let size = -1; size !== redone.size;) {
+  // A finished book's change covers only the pages it names.
+  for (
+    let size = -1;
+    p.currentManifestRevisionId === null && size !== redone.size;
+  ) {
     size = redone.size;
     for (const { artifact } of open)
       if (
@@ -180,6 +209,40 @@ export async function changeEffect(
       )
         redone.add(artifact.id);
   }
+  return { locked, saved, redone };
+}
+
+/**
+ * How many items a change redoes, for its call allowance (change-allowance.ts): the same
+ * work its price card names. The story, the style, each style sample, each character or
+ * place and each page count once, whatever is saved for them. Counted by the app from its
+ * saved work, never taken from the Manager or the page. 0 when nothing is saved to redo.
+ */
+export async function redoneItems(
+  ...args: Parameters<typeof redoneWork>
+): Promise<number> {
+  const { saved, redone } = await redoneWork(...args);
+  return new Set(
+    saved
+      .filter((s) => s.category !== null && redone.has(s.artifact.id))
+      .map(({ subject, category }) =>
+        subject.kind === "book" ? `book:${category}` : `item:${subject.id}`,
+      ),
+  ).size;
+}
+
+/**
+ * #309, point 4: what confirming this change redoes, what stays and what locks next. It is
+ * the expected work, not a limit on the Manager. Display only; null on a finished book.
+ */
+export async function changeEffect(
+  db: Db,
+  ownerId: string,
+  p: Production & Pick<ProductionV2, "_id">,
+  scope: { category: ChangeCategory; subjects: readonly string[] },
+): Promise<BookletChangeEffect | null> {
+  if (p.currentManifestRevisionId !== null) return null;
+  const { locked, saved, redone } = await redoneWork(db, ownerId, p, scope);
   const of = (category: ChangeCategory) =>
     saved.filter((s) => s.category === category);
   const isRedone = (s: (typeof saved)[number]) => redone.has(s.artifact.id);
@@ -274,8 +337,9 @@ export function proposalCategory(
 
 /**
  * G21: the scope of a proposed change and whether the app can price it now: targets of
- * one category, the book not yet assembled, the category's gate open, and an allowance or
- * a price in the order's terms. The quote itself stays `quoteRevision`'s.
+ * one category, the book not yet assembled and the category's gate open. `soldOut` says
+ * nothing in it is included or for sale any more: such a change is refused when proposed,
+ * and said at once when it ran out later. The quote itself stays `quoteRevision`'s.
  */
 export async function proposalScope(
   db: Db,
@@ -283,7 +347,7 @@ export async function proposalScope(
   p: Production,
   targets: readonly string[],
   session?: ClientSession,
-): Promise<ChangeScope | ChangeProblem> {
+): Promise<OfferedScope | ChangeProblem> {
   // After the book is assembled a page changes through the page edit.
   if (p.currentManifestRevisionId !== null) return "change-finished";
   const scope = proposalCategory(p, targets);
@@ -291,10 +355,24 @@ export async function proposalScope(
   const gate = (await bookletRevisionGates(db, ownerId, p, session)).find(
     (g) => g.category === scope.category,
   );
-  if (!gate || (gate.included <= 0 && gate.extraCredits === null))
-    return "change-not-offered";
+  if (!gate) return "change-not-offered";
   if (gate.locked) return "change-locked";
-  return scope;
+  // One left-out character or place still leaves the others; the rest go together.
+  const out = new Set(gate.soldOut);
+  const subjects = scope.subjects.map((s) => ({
+    ...s,
+    soldOut: out.has(s.id),
+  }));
+  return {
+    category: scope.category,
+    subjects,
+    soldOut:
+      out.has(null) ||
+      (subjects.length > 0 &&
+        (scope.category === "reference"
+          ? subjects.every((s) => s.soldOut)
+          : subjects.some((s) => s.soldOut))),
+  };
 }
 
 /** The refusal the Manager reads for each problem: what to do first, in 100 characters. */

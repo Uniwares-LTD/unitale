@@ -10,11 +10,13 @@ import { authorizedRun } from "../runs/capabilities";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
-import { bookletRepositoryV2 } from "./repository-v2";
+import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
   askedForInput,
   askedForInputAbout,
+  failedBesideMade,
+  keptContent,
   workRegistrationV2Schema,
   artifactKindV2Schema,
   type ProductionV2,
@@ -51,8 +53,10 @@ import {
 } from "../../../project/booklets/contracts";
 import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
+import { callLimits } from "./change-allowance";
 import { renderPlaceholder } from "./placeholder";
-import { lockedManuscript } from "./fills-v2";
+import { lockedManuscript, madeFromLocked } from "./fills-v2";
+import { indexView } from "./manager-view-v2";
 import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
@@ -95,6 +99,8 @@ export type Scope = {
   parallel?: boolean;
   /** Before an exchange's transaction: store the original, leaving the fence to the exchange. */
   retainOnly?: boolean;
+  /** `context` leaves the review list out: the exchange's checks never read it. */
+  skipReviews?: boolean;
   /** The originals this exchange stored, so its reply attaches them without reading them back. */
   retained?: Map<
     string,
@@ -159,6 +165,10 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     },
   };
 }
+
+/** What the Manager does about an item that failed beside a made one. */
+const sendFailedItemAgain =
+  "Send only this item again as new work with a fresh callId: do not pause.";
 
 /**
  * The items of a mixed result that made nothing, for the Manager's work row (#251): once a
@@ -661,26 +671,32 @@ export function createBookletMcpToolsV2(
             .sort({ createdAt: -1, _id: -1 })
             .limit(17)
             .toArray(),
-          s.db
-            .collection("bookletAssessments")
-            .find(owned, {
-              projection: {
-                _id: 1,
-                assessment: 1,
-                complete: 1,
-                policyBinding: 1,
-                reviewerBinding: 1,
-              },
-            })
-            .sort({ createdAt: -1, _id: -1 })
-            .limit(9)
-            .toArray(),
+          s.skipReviews
+            ? []
+            : s.db
+                .collection("bookletAssessments")
+                .find(owned, {
+                  projection: {
+                    _id: 1,
+                    assessment: 1,
+                    complete: 1,
+                    policyBinding: 1,
+                    reviewerBinding: 1,
+                  },
+                })
+                .sort({ createdAt: -1, _id: -1 })
+                .limit(9)
+                .toArray(),
         ]);
-        function bounded<T>(rows: T[], limit: number) {
+        function bounded<T>(
+          rows: T[],
+          limit: number,
+          shown: (row: T) => unknown = (row) => row,
+        ) {
           const selected: T[] = [];
           for (const row of rows.slice(0, limit)) {
-            if (Buffer.byteLength(JSON.stringify([...selected, row])) > 8192)
-              break;
+            const sent = [...selected, row].map(shown);
+            if (Buffer.byteLength(JSON.stringify(sent)) > 8192) break;
             selected.push(row);
           }
           return selected;
@@ -722,6 +738,9 @@ export function createBookletMcpToolsV2(
             })),
           })),
           64,
+          // Its revision IDs never reach the Manager. Counted, they pushed the last pages out
+          // of a book of 15 subjects, and a finished page was made again (#271).
+          indexView,
         );
         // Over the whole book, in book order, so it names what the dispatch refusal would
         // even when the bounded index left the artifact out.
@@ -774,10 +793,10 @@ export function createBookletMcpToolsV2(
               .findOne({ ...owned, _id: page.currentRevisionId as string });
             if (
               !rev ||
-              !rev.sources.some(
-                (source) =>
-                  source.artifactId === locked.artifactId &&
-                  source.revisionId === locked.revisionId,
+              !madeFromLocked(
+                s.production as Record<string, unknown>,
+                locked,
+                rev,
               )
             )
               continue;
@@ -853,7 +872,36 @@ export function createBookletMcpToolsV2(
             s.production.subjects,
             at < 0 ? work : work.slice(0, at),
             savedAt,
-          );
+          )?.map((item) => {
+            const owners = s.production.subjects.filter((subject) =>
+              subject.artifacts.some((a) => item.targetIds.includes(a.id)),
+            );
+            const subjectIds = owners.map((subject) => subject.id);
+            // Said only while `beginWork` would let it through: never made before, and
+            // not failed too often under the same funding.
+            return item.status === "failed" &&
+              row.category === "paidLlm" &&
+              row.service !== "quality-reviewer" &&
+              !owners.some((subject) =>
+                subject.artifacts.some(
+                  (a) => item.targetIds.includes(a.id) && a.currentRevisionId,
+                ),
+              ) &&
+              work.filter(
+                (other) =>
+                  other.service === row.service &&
+                  other.operation === row.operation &&
+                  other.correctionRootId ===
+                    correctionRootOf(
+                      s.production._id,
+                      other,
+                      s.production.revisionChargeId ?? "platform",
+                    ) &&
+                  failedBesideMade(other, subjectIds),
+              ).length <= s.production.retryPolicy.paidLlm
+              ? { ...item, recovery: sendFailedItemAgain }
+              : item;
+          });
           return { ...workFact(row), ...(unmade ? { unmade } : {}) };
         };
         const workFacts = bounded(
@@ -1345,8 +1393,7 @@ export function createBookletMcpToolsV2(
               jobs(),
             )));
         lap("bounds");
-        const textLimit =
-          s.production.creativeConfigSnapshot.execution.maxTextCalls;
+        const limits = callLimits(s.production);
         // The next AI step would be refused, so pause instead of reasoning about it.
         const modes = aiModes.modes;
         const blocked = (mode: "text" | "image") =>
@@ -1356,7 +1403,7 @@ export function createBookletMcpToolsV2(
           defaultMaxManagerTurns;
         const withinBounds =
           s.production.lifecycleState === "in-progress" &&
-          workAttempts.paidLlm < textLimit &&
+          workAttempts.paidLlm < limits.maxTextCalls &&
           !costs.overCeiling &&
           !execution.overLimit;
         const canDispatch = withinBounds && !blocked("text");
@@ -1370,8 +1417,7 @@ export function createBookletMcpToolsV2(
         const canDispatchImage =
           !blocked("image") &&
           s.production.lifecycleState === "in-progress" &&
-          workAttempts.paidImage <
-            s.production.creativeConfigSnapshot.execution.maxImageCalls &&
+          workAttempts.paidImage < limits.maxImageCalls &&
           !costs.overCeiling &&
           !execution.overLimit;
         const facts = {
@@ -2297,6 +2343,32 @@ export function createBookletMcpToolsV2(
                 proposal.subjectId === subject?.id &&
                 proposal.kind === artifact?.kind,
             );
+            if (!candidates.length && subject && artifact?.currentRevisionId) {
+              const current = await s.db
+                .collection<{ _id: string; content: unknown }>(
+                  "bookletRevisions",
+                )
+                .findOne({
+                  _id: artifact.currentRevisionId,
+                  ownerId: s.actor.uid,
+                  productionId: s.production._id,
+                });
+              const kept = keptContent(
+                producers[0],
+                result.items.flatMap((item) => item.proposals),
+                { subjectId: subject.id, kind: artifact.kind },
+                current?.content,
+                s.production.subjects,
+              );
+              if (kept)
+                candidates = [
+                  {
+                    subjectId: subject.id,
+                    kind: artifact.kind,
+                    content: kept,
+                  },
+                ];
+            }
           }
           if (candidates.length > 1)
             throw bookletConflict(

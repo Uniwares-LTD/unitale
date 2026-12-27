@@ -2,13 +2,14 @@ import "server-only";
 import type { ClientSession, Db } from "mongodb";
 import { aiJobs, type AiJob } from "../ai/jobs";
 import type { ProviderExecution } from "../ai/types";
-import { autoContinueShowMs, outcomeOf } from "./page-state";
+import { autoContinueShowMs, endedEarly } from "./page-state";
 import { signalBooklet } from "./signals";
 import { writeStepRecord } from "./step-limits";
 
 /**
- * A booklet Run that ended at its own step budget carries on without the creator, with
- * the page closed or open (#64, K8, owner decision 2026-12-20: paid work is not wasted),
+ * A booklet Run that ended at its own step budget, or whose workflow crashed with no
+ * outcome (#251), carries on without the creator, with the page closed or open (#64, K8,
+ * owner decision 2026-12-20: paid work is not wasted),
  * within the same limit of 4 Runs in a row as the page's pause. The continue itself is the
  * creator's Continue (`carryOn` in the application facade runs the same function under the
  * Run's own actor), so it never charges and never needs fresh consent.
@@ -53,8 +54,9 @@ function bookletTarget(job: Pick<AiJob, "run">) {
 }
 
 /**
- * Inside the Run's settlement transaction: marks a booklet Run whose outcome is the step
- * budget as due, unless the creator asked to cancel it. One write, only for such a Run.
+ * Inside the Run's settlement transaction: marks a booklet Run that ended at the step
+ * budget, or whose workflow crashed, as due, unless the creator asked to cancel it. One
+ * write, only for such a Run.
  */
 export async function markAutoContinue(
   db: Db,
@@ -65,7 +67,7 @@ export async function markAutoContinue(
   if (!bookletTarget(job)) return;
   // Reading the outcome is not database work: a failure here never fails the settlement.
   try {
-    if (outcomeOf({ execution: result }).code !== "step_budget") return;
+    if (!endedEarly({ execution: result })) return;
   } catch {
     return;
   }

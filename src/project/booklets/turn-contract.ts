@@ -157,6 +157,13 @@ export const bookletTurnSchema = z
         issue("A change names each target once.");
     }
   });
+/** The question asked once an item's corrections are used up (#251, decision 3): its id, and
+ * the options that keep the version it shows or change it. */
+export const correctionsQuestion = {
+  id: "corrections",
+  keep: "keep",
+  change: "change",
+};
 export type BookletTurn = z.infer<typeof bookletTurnSchema>;
 
 // Every exact revision a turn shows, with the media it shows for it. The server

@@ -271,3 +271,107 @@ test("no replayed request is refused", async () => {
       );
     }
 });
+
+// Book 1, staging 2026-12-26 (Run 4bdc0009, Manager run 108df0e9): two characters'
+// pictures sent in one decision with both specifications as sources. The app draws them
+// one by one, and each kept both specifications, so neither could be prepared.
+const revisionOf = (n: number): [string, string] => [
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+  String(n).padStart(64, "0"),
+];
+const twoCharacters = () =>
+  journey([
+    {
+      id: "book",
+      kind: "book",
+      artifacts: [{ id: "book-style", kind: "style", revision: revisionOf(1) }],
+    },
+    ...["fen", "olive"].map((id, n) => ({
+      id,
+      kind: "character",
+      artifacts: [
+        {
+          id: `${id}-image-spec`,
+          kind: "image-spec",
+          revision: revisionOf(2 + n),
+        },
+        { id: `${id}-reference`, kind: "reference" },
+      ],
+    })),
+  ]);
+
+for (const target of ["fen", "olive"])
+  test(`108df0e9: ${target}'s picture is prepared from its own specification when both are cited`, async () => {
+    for (const sources of [
+      ["fen-image-spec", "olive-image-spec"],
+      ["fen-image-spec", "olive-image-spec", "book-style"],
+      [
+        {
+          artifactId: "fen-image-spec",
+          revisionId: revisionOf(2)[0],
+          contentHash: revisionOf(2)[1],
+        },
+        { artifactId: "olive-image-spec" },
+      ],
+    ]) {
+      const filled: any = await fillAction(
+        "service",
+        {
+          service: "image-executor",
+          operation: "prepare",
+          callId: "prepare-character-references-1",
+          items: [{ targetId: target }],
+          sources,
+        } as any,
+        twoCharacters(),
+      );
+      assert.deepEqual(filled.sources.map((s: any) => s.artifactId).sort(), [
+        "book-style",
+        `${target}-image-spec`,
+      ]);
+      assertPrepared(filled, "character");
+    }
+  });
+
+test("two pages' pictures sent in one decision each keep their own page specification", async () => {
+  const pages = journey([
+    {
+      id: "book",
+      kind: "book",
+      artifacts: [
+        { id: "book-style", kind: "style", revision: revisionOf(1) },
+        { id: "book-layout", kind: "book-layout", revision: revisionOf(2) },
+      ],
+    },
+    ...["page-1", "page-2"].map((id, n) => ({
+      id,
+      kind: "page",
+      artifacts: [
+        {
+          id: `${id}-page-spec`,
+          kind: "page-spec",
+          revision: revisionOf(3 + n),
+        },
+        { id: `${id}-image`, kind: "page-image" },
+      ],
+    })),
+  ]);
+  for (const target of ["page-1", "page-2"]) {
+    const filled: any = await fillAction(
+      "service",
+      {
+        service: "image-executor",
+        operation: "prepare",
+        callId: "prepare-pages-1",
+        items: [{ targetId: target }],
+        sources: ["page-1-page-spec", "page-2-page-spec", "book-style"],
+      } as any,
+      pages,
+    );
+    assert.deepEqual(filled.sources.map((s: any) => s.artifactId).sort(), [
+      "book-layout",
+      "book-style",
+      `${target}-page-spec`,
+    ]);
+  }
+});

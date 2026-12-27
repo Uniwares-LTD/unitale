@@ -1,6 +1,9 @@
 import "server-only";
 import { canonical, fingerprint } from "../foundation/canonical";
-import { changeOptions } from "../../../project/booklets/turn-contract";
+import {
+  changeOptions,
+  correctionsQuestion,
+} from "../../../project/booklets/turn-contract";
 
 /**
  * The exchange's guard, `carried` and `consume` steps (#64), first ported from Manager
@@ -242,12 +245,24 @@ function fresh(context: Obj): Obj {
   if (!isObj(c.checkpoint)) c.checkpoint = {};
   return c;
 }
+/** Where a refused correction leads: the creator decides, so it is no failed guess. Eight
+ * of them unasked, not three, stop a Manager that keeps sending them (#251). */
+const askAboutItem = "Ask the creator what to do with this item";
+const settledByAsking = (x: J) =>
+  isObj(x) && pyStr(get(x, "note", "")).includes(askAboutItem);
 function refusedCount(c: Obj, action: string) {
-  return (c.checkpoint.refusals || []).reduce(
-    (sum: number, x: J) =>
-      sum +
-      (isObj(x) && x.action === action ? (get(x, "count", 0) as number) : 0),
-    0,
+  const count = (rows: J[]) =>
+    rows.reduce(
+      (sum: number, x: J) =>
+        sum +
+        (isObj(x) && x.action === action ? (get(x, "count", 0) as number) : 0),
+      0,
+    );
+  const rows = (c.checkpoint.refusals || []) as J[];
+  const unasked = count(rows.filter(settledByAsking));
+  return (
+    count(rows.filter((x) => !settledByAsking(x))) +
+    (unasked >= 8 ? unasked : 0)
   );
 }
 
@@ -627,19 +642,43 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       throw new GuardReject(
         'Omit request_human.presentation, or send {"version":1,"cards":[]}: the app derives the cards.',
       );
-    if (repeatsAnswered(state.humanInteraction, request))
+    const corrections = parts.some(
+      (part: J) =>
+        get(part, "type") === "question" &&
+        get(part, "id") === correctionsQuestion.id,
+    );
+    if (
+      corrections &&
+      parts.filter((part: J) => get(part, "type") === "question").length > 1
+    )
+      throw new GuardReject(
+        'Ask the "corrections" question alone in its turn: its answer decides what happens to the one item it shows.',
+      );
+    // A "keep" that names no single version would be lost, and asked again for ever.
+    if (
+      parts.some((part: Obj) => {
+        const offered = keepOffer(part, request);
+        return offered !== null && !offered.keepOffer;
+      })
+    )
+      throw new GuardReject(
+        'Send the item in the turn, with exactly one version as its target: "keep" keeps the version shown.',
+      );
+    // It stays open: a change that could not be made, another item, or a finding that
+    // stands after "keep" asks it again, even in the same words. Only a keep the Manager
+    // has not acted on yet refuses it (#251).
+    if (
+      (!corrections || keptShown(state.kept, request)) &&
+      repeatsAnswered(state.humanInteraction, request)
+    )
       throw new GuardReject(repeatedQuestionRefusal);
-    const earlier = repeatsEarlierAnswer(
-      state.answered,
-      state.humanInteraction,
-      request,
-    );
+    const earlier = corrections
+      ? null
+      : repeatsEarlierAnswer(state.answered, state.humanInteraction, request);
     if (earlier) throw new GuardReject(earlierAnswerRefusal(earlier));
-    const sameId = repeatsAnsweredId(
-      state.answered,
-      state.humanInteraction,
-      request,
-    );
+    const sameId = corrections
+      ? null
+      : repeatsAnsweredId(state.answered, state.humanInteraction, request);
     if (sameId) throw new GuardReject(answeredIdRefusal(sameId));
   }
   if (action === "begin_work" && get(request, "action") === "register") {
@@ -756,7 +795,7 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
             !(get(work, "retryOrdinal", 0) > 0))
         )
           throw new GuardReject(
-            "Pause or ask the creator: this target's correction allowance is used up; do not correct it again.",
+            "Ask the creator what to do with this item: its correction allowance is used up; do not correct it again.",
           );
         // Registration already verified confirmed findings against immutable baselines.
         // The bounded assessment preview is not an authorization list.
@@ -951,22 +990,8 @@ export function carriedDecision(
       )
     )
       return pause("paid dispatch is currently blocked.");
-    const correction = get(work || {}, "correction");
-    // A retry is the same attempt of its correction, as registration counts it: the
-    // failed call it retries already used the allowance.
-    if (truthy(correction) && !(get(work || {}, "retryOrdinal", 0) > 0)) {
-      const chain = (get(c, "corrections", []) as Obj[]).find(
-        (x) =>
-          get(x, "rootId") === get(correction, "rootId") &&
-          get(x, "family") === get(correction, "family"),
-      );
-      if (
-        !chain ||
-        chain.used >=
-          Math.min(chain.limit, get(correction, "family") === "image" ? 1 : 3)
-      )
-        return pause("its correction allowance is exhausted.");
-    }
+    // A correction past its allowance goes on to the guard, whose refusal says to ask the
+    // creator: a pause here met every Continue again (#251, decision 3).
   }
   const preflight = get(work || {}, "preflight") || {};
   if (
@@ -1100,8 +1125,12 @@ export function consumeRefusal(
     (x: Obj) =>
       x.action === action && x.requestHash === get(pending, "requestHash"),
   );
+  // Used-up corrections are never dropped, so nothing hides the eighth (#251). The list
+  // stays short: the guard pauses an action at its eighth, and a pause empties it.
+  const rest = prior.filter((x: Obj) => x !== hit);
   const refusals = [
-    ...prior.filter((x: Obj) => x !== hit).slice(-7),
+    ...rest.filter((x: Obj) => !settledByAsking(x)).slice(-7),
+    ...rest.filter(settledByAsking),
     {
       action,
       requestHash: get(pending, "requestHash"),
@@ -1171,8 +1200,21 @@ export function consumeSuccess(
           ...(asked ? { asked } : {}),
           ...(turnHash ? { turnHash, shownHash: shownHashOf(request) } : {}),
           ...(questions.length > 1 ? { questions } : {}),
+          ...keepOffer(interaction, request),
         }
       : null;
+    if (
+      get(interaction, "id") === correctionsQuestion.id &&
+      Array.isArray(state.refusals)
+    )
+      state.refusals = state.refusals.filter((x: J) => !settledByAsking(x));
+    // Asked again, an earlier "keep" of what it shows ends: only the new answer counts, so
+    // a version the creator now wants changed is never excused by the old one (#251).
+    if (
+      get(interaction, "id") === correctionsQuestion.id &&
+      Array.isArray(state.kept)
+    )
+      state.kept = state.kept.filter((k: J) => !keptShown([k], request));
   }
   const r = request;
   const ref =
@@ -1214,6 +1256,48 @@ function askedWords(previous: unknown): string {
     .slice(-4000);
 }
 
+/** Whether a question shows a version the creator already chose to keep. */
+function keptShown(kept: unknown, request: Obj) {
+  const shown = (get(get(request, "turn") || {}, "parts", []) as Obj[]).map(
+    (part) => get(get(part, "target") || {}, "revisionId"),
+  );
+  return (
+    Array.isArray(kept) &&
+    kept.some((k: J) => isObj(k) && shown.includes(k.revisionId))
+  );
+}
+
+/** The one version a corrections question shows. One that shows none, or several, offers
+ * nothing to keep: the app never guesses which version the creator meant. Null when it
+ * is no offer to keep. */
+function keepOffer(
+  part: Obj,
+  request: Obj,
+): { keepOffer?: { artifactId: string; revisionId: string } } | null {
+  if (
+    part.type !== "question" ||
+    part.id !== correctionsQuestion.id ||
+    !(get(part, "options") || []).some(
+      (option: J) => get(option, "id") === correctionsQuestion.keep,
+    )
+  )
+    return null;
+  const shown = new Map(
+    (get(get(request, "turn") || {}, "parts", []) as Obj[])
+      .map((p) => get(p, "target"))
+      .filter(
+        (t: J) =>
+          isObj(t) &&
+          typeof t.artifactId === "string" &&
+          typeof t.revisionId === "string",
+      )
+      .map((t: J) => [t.revisionId as string, t.artifactId as string]),
+  );
+  if (shown.size !== 1) return {};
+  const [[revisionId, artifactId]] = [...shown];
+  return { keepOffer: { artifactId, revisionId } };
+}
+
 export const repeatedQuestionRefusal =
   "The creator has just answered this question (their answer is in this decision). Do not ask it again: act on the answer.";
 
@@ -1237,6 +1321,26 @@ export function plainlyAnswered(response: unknown) {
         reply.items.length > 0 &&
         reply.items.every((item: J) => isObj(item) && plain(item.reply))
     : plain(reply);
+}
+
+/** A proposal the creator confirmed whose change never started, so nothing was paid or made
+ * (G21): it may be proposed again, or the change would be lost. */
+export function confirmedUnstarted(interaction: Obj) {
+  if (!isObj(interaction.part) || interaction.part.type !== "change")
+    return false;
+  let reply: J = interaction.response;
+  if (typeof reply === "string")
+    try {
+      reply = JSON.parse(reply);
+    } catch {
+      return false;
+    }
+  return (
+    interaction.change === undefined &&
+    isObj(reply) &&
+    Array.isArray(reply.choices) &&
+    reply.choices.includes("confirm")
+  );
 }
 
 /**
@@ -1270,6 +1374,16 @@ export function shownHashOf(request: unknown) {
         typeof holder.target.revisionId === "string"
       )
         revisions.push(holder.target.revisionId);
+    // G21: a proposal shows the work it names, so one about other work is never taken for it.
+    if (part.type === "change" && Array.isArray(part.targets))
+      for (const id of part.targets) {
+        const filled = (
+          isObj(request) && Array.isArray(request.targets)
+            ? (request.targets as J[])
+            : []
+        ).find((t: J) => isObj(t) && t.artifactId === id);
+        revisions.push(String(filled?.revisionId ?? id));
+      }
   }
   return fingerprint(revisions.sort());
 }
@@ -1384,6 +1498,7 @@ export function earlierAnswerRefusal(entry: Obj) {
 export function repeatsAnswered(interaction: unknown, request: unknown) {
   if (!isObj(interaction) || interaction.acted === true) return false;
   if (interaction.change !== undefined) return false;
+  if (confirmedUnstarted(interaction)) return false;
   if (!plainlyAnswered(interaction.response)) return false;
   const asked: J[] = Array.isArray(interaction.questions)
     ? interaction.questions

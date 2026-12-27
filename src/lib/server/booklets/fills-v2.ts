@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
+import { callLimits } from "./change-allowance";
 import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
@@ -38,6 +39,7 @@ export type FillWork = {
   targetIds: string[];
   sources: { artifactId: string; revisionId: string; contentHash: string }[];
   evidenceIds?: string[];
+  requestPayload?: unknown;
   resultPayload?: unknown;
 };
 /** The stored records the fills read; the exchange binds them to its transaction. */
@@ -66,6 +68,8 @@ export type FillStore = {
    * the registration's 8 MiB trim is the only bound.
    */
   sizes?(assetIds: string[]): Promise<Map<string, number>>;
+  /** Whether a cast or locations was refused for naming a new subject, and none made since. */
+  escaped?(operation: string): Promise<boolean>;
 };
 /** K10: the originals a picture is drawn beside travel in one transfer of at most this. */
 export const referenceBytes = 8 * 1024 * 1024;
@@ -312,7 +316,9 @@ function indexOf(production: Obj) {
  * 17 of 62 decisions). The app names them after their subject and kind. Only for a subject
  * that exists (a new character's or place's IDs come from its proposal) and only when the
  * Manager registered no targets; an artifact an earlier action of the decision indexes is
- * listed. `origin` is the position in the Manager's decision, null for the app's index.
+ * listed. A whole-book review reads the page list, so a book without a saved one gets it
+ * indexed and saved first (#271: six new books on staging lost a turn to that refusal).
+ * `origin` is the position in the Manager's decision, null for the app's actions.
  */
 export function withAppIndexes(
   subjects: Obj[],
@@ -380,6 +386,47 @@ export function withAppIndexes(
       if (missing.length)
         out.push({
           item: { action: "index", subjects: [], artifacts: missing },
+          origin: null,
+        });
+    }
+    const book = subjects.find((s) => s?.kind === "book");
+    if (
+      item?.action === "service" &&
+      item.service === "quality-reviewer" &&
+      item.operation === "whole_book" &&
+      book
+    ) {
+      const kind = "book-manifest";
+      const own = (Array.isArray(book.artifacts) ? book.artifacts : []).find(
+        (a: Obj) => a.kind === kind,
+      );
+      const before = out.map((entry) => entry.item).filter(isObj);
+      const indexed = before
+        .flatMap((i) =>
+          i.action === "index" && Array.isArray(i.artifacts) ? i.artifacts : [],
+        )
+        .find((a) => isObj(a) && a.subjectId === book.id && a.kind === kind);
+      const artifactId = own?.id ?? indexed?.artifactId ?? kind;
+      const saved =
+        own?.currentRevisionId ||
+        before.some(
+          (i) => i.action === "save_revision" && i.artifactId === artifactId,
+        );
+      if (!saved && !own && !indexed && !ids.has(artifactId)) {
+        listed.add(book.id + "\u0000" + kind);
+        ids.add(artifactId);
+        out.push({
+          item: {
+            action: "index",
+            subjects: [],
+            artifacts: [{ subjectId: book.id, artifactId, kind }],
+          },
+          origin: null,
+        });
+      }
+      if (!saved)
+        out.push({
+          item: { action: "save_revision", artifactId, content: { kind } },
           origin: null,
         });
     }
@@ -483,16 +530,73 @@ export function lockedManuscript(
   return null;
 }
 
+export type KeptVersion = {
+  artifactId: string;
+  revisionId: string;
+  /** The confirmed findings the creator kept it with. */
+  findings: { criterion: string; observed: string }[];
+};
+
+/**
+ * The versions the creator chose to keep once their corrections were used up, while each
+ * is still current (#251, decision 3). A newer version ends its predecessor's choice.
+ */
+export function creatorKeeps(production: Obj): KeptVersion[] {
+  const kept = production.checkpoint?.kept;
+  if (!Array.isArray(kept)) return [];
+  const current = new Map(
+    (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+      .map((a: Obj) => [a?.id, a?.currentRevisionId]),
+  );
+  return kept.filter(
+    (k) => isObj(k) && current.get(k.artifactId) === k.revisionId,
+  ) as KeptVersion[];
+}
+
+/**
+ * Whether a revision was made from the locked manuscript: it cites that revision, or it is
+ * a page's plan that cites the current layout, which holds the manuscript's words. Pages
+ * composed before the app added the manuscript itself (2026-12-25) cite the layout alone, so
+ * one stopped over locked wording was never offered its review (#251, run d4eb6285).
+ */
+export function madeFromLocked(
+  production: Obj,
+  locked: { artifactId: string; revisionId: string },
+  revision: {
+    kind?: unknown;
+    sources?: { artifactId: string; revisionId: string }[];
+  },
+): boolean {
+  const cites = (artifactId: unknown, revisionId: unknown) =>
+    (revision.sources ?? []).some(
+      (source) =>
+        source.artifactId === artifactId && source.revisionId === revisionId,
+    );
+  if (cites(locked.artifactId, locked.revisionId)) return true;
+  return (
+    revision.kind === "page-spec" &&
+    (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+      .some(
+        (a: Obj) =>
+          a?.kind === "book-layout" && cites(a.id, a.currentRevisionId),
+      )
+  );
+}
+
 /**
  * Facts the reviewer judges against: `creatorFacts` plus `lockedText` when the story
- * stage is locked over an accepted current manuscript (#251, Book C). Creative
- * specialists keep `creatorFacts` alone.
+ * stage is locked over an accepted current manuscript (#251, Book C) and `creatorKeeps`
+ * for the versions the creator kept. Creative specialists keep `creatorFacts` alone.
  */
 export function reviewFacts(production: Obj): Obj {
   const locked = lockedManuscript(production);
+  const kept = creatorKeeps(production);
   return {
     ...creatorFacts(production),
     ...(locked ? { lockedText: locked } : {}),
+    ...(kept.length ? { creatorKeeps: kept } : {}),
   };
 }
 
@@ -660,11 +764,103 @@ class Filler {
     if (review) {
       await this.review(args, registration);
       delete args.constraints.lockedText;
+      delete args.constraints.creatorKeeps;
       Object.assign(args.constraints, reviewFacts(this.store.production));
-    } else await this.creative(args, registration);
-    if (reviseNeedsChange && args.intent === "revise") {
-      const refused = freeRevisionRefusal(this.store.production, registration);
-      if (refused) throw new FillRefusal(refused);
+    } else {
+      await this.creative(args, registration);
+      if (reviseNeedsChange && args.intent === "revise") {
+        const refused = freeRevisionRefusal(
+          this.store.production,
+          registration,
+        );
+        if (refused) throw new FillRefusal(refused);
+      }
+      // A changed story may need a new character or place, which the planner's checks refuse
+      // in a revision ("Revision escaped target", four times in staging run 3bf40527). The
+      // next try is a cast made afresh, which may name one; it still reads the current
+      // descriptions and the feedback, and keeps the existing IDs (#251).
+      if (
+        args.intent === "revise" &&
+        service === "story-planner" &&
+        ["cast", "locations"].includes(String(args.operation)) &&
+        !isObj(registration.correction) &&
+        (await this.store.escaped?.(String(args.operation)))
+      ) {
+        args.intent = "create";
+        // A cast made afresh returns one roster for each item, so it is one item.
+        const items = args.items as Obj[];
+        const all = [
+          ...new Set([
+            ...[...this.subjects.values()]
+              .filter((s) => s.kind === "book")
+              .map((s) => s.id),
+            ...items.flatMap((item) => item.targetIds ?? [item.targetId]),
+          ]),
+        ].filter((id) => typeof id === "string");
+        const namedBy = (item: Obj): string[] =>
+          (item.targetIds ?? [item.targetId]).filter(
+            (id: unknown) => typeof id === "string",
+          );
+        const isBook = (id: string) => this.subjects.get(id)?.kind === "book";
+        // A change asked only of some subjects would now look like the whole book's, and
+        // leaving one out would keep its old description (review of #393). One that names
+        // the book, or every subject on the roster, is a story change, which may leave a
+        // subject as it is.
+        const kind = args.operation === "cast" ? "character" : "location";
+        const known = [...this.subjects.values()].filter(
+          (s) => s.kind === kind,
+        );
+        const asked = items.flatMap(namedBy);
+        const rosterId = [...this.artifacts.values()].find(
+          (a) => a.artifact.kind === "roster",
+        )?.artifact.currentRevisionId;
+        await this.load([rosterId]);
+        const roster = rosterId && this.read.get(rosterId)?.content;
+        if (
+          asked.length &&
+          !asked.some(isBook) &&
+          known.some(
+            (s) =>
+              !asked.includes(s.id) &&
+              (!roster || roster.subjectIds.includes(s.id)),
+          )
+        )
+          args.constraints.mustDescribe = [...new Set(asked)];
+        // Several items' feedback says which subject each part is about.
+        const feedback = [
+          ...new Set(
+            items
+              .filter((item) => item.feedback)
+              .map((item) => {
+                const ids = namedBy(item);
+                return items.length > 1 && ids.length && !ids.some(isBook)
+                  ? `${ids.join(", ")}: ${item.feedback}`
+                  : item.feedback;
+              }),
+          ),
+        ].join(" ");
+        args.items = [
+          {
+            input: Object.assign({}, ...items.map((item) => item.input)),
+            targetIds: all,
+            ...(feedback ? { feedback } : {}),
+          },
+        ];
+        // A full cast takes no new one: the newcomer replaces one under its ID.
+        if (
+          known.length >=
+          this.store.production.creativeConfigSnapshot[
+            kind === "character" ? "maxCharacters" : "maxLocations"
+          ]
+        )
+          for (const item of args.items as Obj[])
+            item.feedback =
+              `${item.feedback ?? ""} The book holds no more than these: ${known
+                .map((s) => s.id)
+                .join(
+                  ", ",
+                )}. Add no new ID. Describe a new ${kind} under the ID of the one it replaces.`.trim();
+      }
     }
     // Stable item IDs from each item's subject and operation, unless the Manager named one.
     const used = new Set<string>();
@@ -690,12 +886,56 @@ class Filler {
       }
       used.add(item.itemId);
     });
+    if (!review) await this.retrySources(args, registration);
     args.registration = registration;
     return args;
   }
 
+  /**
+   * A retry of the same request reads what the failed call read. The Manager is never shown
+   * that call's sources, and another list makes it other work, refused for a failure that
+   * returned a result (#251). A source changed since, or a new answer, is left as it was sent.
+   */
+  private async retrySources(args: Obj, registration: Obj) {
+    if (
+      typeof registration.retryOf !== "string" ||
+      isObj(registration.correction) ||
+      args.service === "image-executor"
+    )
+      return;
+    const failed = await this.store.work(registration.retryOf);
+    const before = failed?.requestPayload;
+    if (
+      failed?.status !== "failed" ||
+      failed.resultPayload === undefined ||
+      !isObj(before)
+    )
+      return;
+    const request = (of: Obj) =>
+      fingerprint([
+        of.service,
+        of.operation,
+        of.intent,
+        (of.items as Obj[]).map((item) => ({ ...item, itemId: null })),
+        of.constraints?.creatorAnswers ?? null,
+      ]);
+    if (
+      request(before) === request(args) &&
+      failed.sources.every(
+        (source) =>
+          this.artifacts.get(source.artifactId)?.artifact.currentRevisionId ===
+          source.revisionId,
+      )
+    )
+      args.sources = failed.sources;
+  }
+
   /** Creative work: targets, sources and inputs from the subjects the items name. */
   private async creative(args: Obj, registration: Obj) {
+    // Only the app says what the creator answered: a changed answer lets failed work be
+    // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
+    delete args.constraints.creatorAnswers;
+    delete args.constraints.mustDescribe;
     const service = String(args.service);
     const operation = String(args.operation ?? "");
     const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;
@@ -784,6 +1024,34 @@ class Filler {
       }
     }
     if (!Array.isArray(registration.targets) || !registration.targets.length) {
+      // A correction of a character or place sent for the book is that subject's own.
+      const fixing = isObj(registration.correction)
+        ? registration.correction.findingIds
+        : null;
+      if (
+        ["cast", "locations"].includes(operation) &&
+        Array.isArray(fixing) &&
+        fixing.length
+      ) {
+        const found = (await this.store.findings(fixing)).map(
+          (f) => f.targetId,
+        );
+        const ids = [...this.subjects.values()]
+          .filter((s) =>
+            (s.artifacts ?? []).some((a: Obj) => found.includes(a.id)),
+          )
+          .map((s) => s.id as string);
+        if (
+          ids.length === 1 &&
+          this.subjects.get(ids[0])?.kind !== "book" &&
+          (args.items as Obj[]).length === 1 &&
+          this.subjects.get(named((args.items as Obj[])[0])[0])?.kind === "book"
+        ) {
+          const item = (args.items as Obj[])[0];
+          delete item.targetIds;
+          item.targetId = ids[0];
+        }
+      }
       const targets: string[] = [];
       for (const item of args.items as Obj[])
         for (const subjectId of named(item)) {
@@ -797,13 +1065,26 @@ class Filler {
             )
               targets.push(artifact.id);
         }
-      // Cast and locations write the book's roster as well as the new subjects.
-      if (["cast", "locations"].includes(operation))
+      // Cast and locations write the book's roster as well as the new subjects. A correction
+      // writes it only for a finding on it: every target of a correction needs its own.
+      if (["cast", "locations"].includes(operation)) {
+        const ids = isObj(registration.correction)
+          ? registration.correction.findingIds
+          : null;
+        const found =
+          Array.isArray(ids) && ids.length
+            ? (await this.store.findings(ids)).map((f) => f.targetId)
+            : null;
         for (const subject of this.subjects.values())
           if (subject.kind === "book")
-            for (const artifact of subject.artifacts ?? [])
-              if (artifact.kind === "roster" && !targets.includes(artifact.id))
-                targets.push(artifact.id);
+            for (const { id, kind } of subject.artifacts ?? []) {
+              if (kind !== "roster") continue;
+              const at = targets.indexOf(id);
+              if (!found || found.includes(id)) {
+                if (at < 0) targets.push(id);
+              } else if (at >= 0 && targets.length > 1) targets.splice(at, 1);
+            }
+      }
       if (!targets.length)
         throw new FillRefusal(
           `Index the artifact ${operation} writes, then name its subject: no target (${Object.entries(
@@ -875,6 +1156,12 @@ class Filler {
     // an answer, delegation included, reaches the work that follows.
     if (["story-planner", "manuscript", "art-director"].includes(service))
       this.creatorFacts(args);
+    // A page is composed from descriptions an answer may have overtaken, and its reviewer is
+    // given the answers: the composer is given them too (#251 audit item 5).
+    if (service === "page-composer" && operation === "compose") {
+      const { creatorAnswers } = creatorFacts(this.store.production);
+      if (creatorAnswers) args.constraints.creatorAnswers = creatorAnswers;
+    }
     const cited: unknown[] = Array.isArray(args.sources)
       ? [...args.sources]
       : [];
@@ -1043,16 +1330,25 @@ class Filler {
               : null;
         if (typeof artId === "string" && descIds.has(artId)) cited.splice(i, 1);
       }
-      await this.load(
-        castSubjects
-          .map(
-            (s) =>
-              (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
-                ?.currentRevisionId,
-          )
-          .filter((id): id is string => typeof id === "string"),
-      );
-      const existing = castSubjects.map((subject) => {
+      const rosterId = bookArtifact("roster")?.currentRevisionId;
+      await this.load([
+        rosterId,
+        ...castSubjects.map(
+          (s) =>
+            (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
+              ?.currentRevisionId,
+        ),
+      ]);
+      const roster = rosterId && this.read.get(rosterId)?.content;
+      // One with an accepted description that the roster leaves out was taken out by an
+      // earlier change: the writer names all it is given, so it would come back (#251).
+      const removed = (s: Obj) =>
+        roster?.subjectIds?.includes(s.id) === false &&
+        (s.artifacts ?? []).some(
+          (a: Obj) => a.kind === "description" && a.acceptedRevisionId,
+        );
+      const inBook = castSubjects.filter((s) => !removed(s));
+      const existing = inBook.map((subject) => {
         const desc = (subject.artifacts ?? []).find(
           (a: Obj) => a.kind === "description",
         );
@@ -1089,6 +1385,32 @@ class Filler {
       ["reconcile_characters", "reconcile_locations"].includes(operation)
     )
       ensure(bookArtifact("manuscript"));
+    // After a story change the outline comes first, then the cast, then the manuscript
+    // (reviseAll). Later work still made from older work is left out: citing it had the
+    // dispatch ask for that work first, against reviseNext (#251 audit item 4).
+    if (
+      service === "story-planner" &&
+      ["outline", "cast", "locations"].includes(operation)
+    ) {
+      const later =
+        operation === "outline"
+          ? ["roster", "description", "manuscript"]
+          : ["manuscript"];
+      for (const artifact of [...this.subjects.values()].flatMap(
+        (s) => (s.artifacts ?? []) as Obj[],
+      )) {
+        if (!later.includes(artifact.kind) || !citesArtifact(artifact.id))
+          continue;
+        await this.load([artifact.currentRevisionId]);
+        const row = this.read.get(artifact.currentRevisionId);
+        if (row && madeFromOlder(this.store.production as never, row).length)
+          for (let i = cited.length - 1; i >= 0; i--) {
+            const entry = cited[i];
+            if ((isObj(entry) ? entry.artifactId : entry) === artifact.id)
+              cited.splice(i, 1);
+          }
+      }
+    }
     // A cast or locations made again is given the subjects the book already has, so they
     // keep their IDs (staging 2026-12-21, run e9826d88: a cast remade from the concept and
     // outline alone proposed new IDs, indexing them exceeded the capacity, and the Manager
@@ -1141,6 +1463,23 @@ class Filler {
       const subject = item ? this.subjects.get(named(item)[0]) : undefined;
       if (subject) {
         item.input.imageKind = subject.kind;
+        // A picture is drawn from its own specification alone. A prepare of several pictures
+        // cites one for each, and every split picture kept them all: which one it draws was
+        // then unknown and it was refused (#251, staging run 108df0e9).
+        const others = new Set(
+          [...this.subjects.values()]
+            .filter((s) => s.id !== subject.id)
+            .flatMap((s) => s.artifacts ?? [])
+            .filter(
+              (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
+            )
+            .map((a: Obj) => a.id),
+        );
+        for (let i = cited.length - 1; i >= 0; i--) {
+          const entry = cited[i];
+          if (others.has(isObj(entry) ? entry.artifactId : entry))
+            cited.splice(i, 1);
+        }
         ensure(
           (subject.artifacts ?? []).find(
             (a: Obj) => a.kind === "image-spec" || a.kind === "page-spec",
@@ -1543,14 +1882,43 @@ class Filler {
     args.references = references;
   }
 
-  /** How many pictures the purchase still allows, at least one. */
+  /** How many pictures the purchase and its confirmed changes still allow, at least one. */
   private imagesLeft() {
-    const limit =
-      this.store.production.creativeConfigSnapshot?.execution?.maxImageCalls;
+    const { production } = this.store;
+    const limit = production.creativeConfigSnapshot?.execution
+      ? callLimits(production as Parameters<typeof callLimits>[0]).maxImageCalls
+      : undefined;
     const used = this.store.facts?.usage?.workAttempts?.paidImage;
     return typeof limit === "number" && typeof used === "number"
       ? Math.max(1, limit - used)
       : 1;
+  }
+
+  /**
+   * The review's sources with the page specification each reviewed picture was drawn from:
+   * the reviewer matches a finding that names a panel or text to its picture by it, and
+   * must never do so by another page's (#251).
+   */
+  private async ownPages(args: Obj, targets: string[]) {
+    const sources = args.sources as Obj[];
+    const pictures = sources.filter(
+      (s) =>
+        targets.includes(s.artifactId) &&
+        this.artifacts.get(s.artifactId)?.artifact.kind === "page-image",
+    );
+    const pages = pictures
+      .flatMap((s) => this.read.get(s.revisionId)?.sources ?? [])
+      .filter((source) => {
+        const page = this.artifacts.get(source.artifactId)?.artifact;
+        return (
+          page?.kind === "page-spec" &&
+          page.currentRevisionId === source.revisionId &&
+          !sources.some((s) => s.artifactId === source.artifactId)
+        );
+      });
+    return pages.length
+      ? [...sources, ...(await this.cite(pages, "sources"))]
+      : sources;
   }
 
   /** A review: its targets, sources, hash, originals and positions from what it reviews. */
@@ -1617,8 +1985,10 @@ class Filler {
       ? []
       : all.filter((id) => this.artifacts.has(id) && !citedIds.includes(id));
     args.sources = await this.cite([...missing, ...cited], "sources");
+    if (args.operation === "image")
+      args.sources = await this.ownPages(args, all);
     // #251, Book C: when the story lock holds an accepted current manuscript and a
-    // reviewed target cites it, include that exact revision in sources (even if the
+    // reviewed target was made from it, include that exact revision in sources (even if the
     // Manager also cited the target itself, named it by subject ID, or passed an older
     // manuscript revision) so the reviewer's lockedText rule sees the words it compares.
     const locked = request ? null : lockedManuscript(this.store.production);
@@ -1642,14 +2012,14 @@ class Filler {
           )
           .map((s) => s.revisionId);
         await this.load(targetRevIds);
-        const citesLocked = targetRevIds.some((revId) =>
-          (this.read.get(revId)?.sources ?? []).some(
-            (source) =>
-              source.artifactId === locked.artifactId &&
-              source.revisionId === locked.revisionId,
+        const fromLocked = targetRevIds.some((revId) =>
+          madeFromLocked(
+            this.store.production,
+            locked,
+            this.read.get(revId) ?? {},
           ),
         );
-        if (citesLocked) {
+        if (fromLocked) {
           const [lockedTuple] = (await this.cite([locked], "sources")) as {
             artifactId: string;
             revisionId: string;

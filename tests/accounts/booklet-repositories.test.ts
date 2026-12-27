@@ -1899,6 +1899,152 @@ test("booklet repositories preserve embedded identities and transactional bounda
                         ? /the style stage is locked/
                         : /the reference stage is locked/,
                     );
+                    if (kind === "character") {
+                      // The creator's change, already made and accepted, is answered as
+                      // done in a locked stage too (#251, staging 2026-12-27: a red
+                      // raincoat and a new dog's name were sent again after the lock, and
+                      // the book paused on "stage is locked" until it could not go on).
+                      const held = (await f.db
+                        .collection("bookletProductions")
+                        .findOne({ _id: p._id as never }))!;
+                      const madeAt = Date.now() - 60_000;
+                      const made = {
+                        ...prepare,
+                        _id: fingerprint([callId, "made"]),
+                        callId: callId + "-made",
+                        actionKey: fingerprint([callId, "made"]),
+                        status: "succeeded",
+                        createdAt: new Date(madeAt),
+                      };
+                      const picture = (createdAt: number, extra = {}) =>
+                        f.db.collection("bookletRevisions").replaceOne(
+                          { _id: "raincoat" as never },
+                          {
+                            ownerId: actor.uid,
+                            productionId: p._id,
+                            documentVersion: 2,
+                            ordinal: 9996,
+                            artifactId: targetId,
+                            subjectId,
+                            kind: "reference",
+                            sources: [],
+                            createdAt: new Date(createdAt),
+                            ...extra,
+                          },
+                          { upsert: true },
+                        );
+                      const setTarget = (current: string, accepted: string) =>
+                        f.db.collection("bookletProductions").updateOne(
+                          { _id: p._id as never },
+                          {
+                            $set: {
+                              checkpoint: {
+                                humanInteraction: {
+                                  change: {
+                                    category: "reference",
+                                    subjects: [subjectId],
+                                  },
+                                },
+                              },
+                              "subjects.$[].artifacts.$[a].currentRevisionId":
+                                current,
+                              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                                accepted,
+                            },
+                          },
+                          { arrayFilters: [{ "a.id": targetId }] },
+                        );
+                      const again = () =>
+                        repo.dispatchWork(p._id, {
+                          ...m(),
+                          callId: prepare.callId,
+                          requestHash: prepare.requestHash,
+                        });
+                      try {
+                        await f.db
+                          .collection("bookletWork")
+                          .insertOne(made as never);
+                        await setTarget("raincoat", "raincoat");
+                        await picture(madeAt + 30_000);
+                        await assert.rejects(
+                          again(),
+                          /Go on with the creator's change: reference-dispatch-character-made already made this and it is accepted\./,
+                        );
+                        // The accepted picture is older than the change's attempt, so the
+                        // change was not made: it is never reported as done.
+                        await picture(madeAt - 30_000);
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        // Nor is an older picture saved again unchanged.
+                        await picture(madeAt + 30_000, {
+                          revalidatedFrom: "older-picture",
+                        });
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        // Nor one the attempt never covered.
+                        await picture(madeAt + 30_000);
+                        const covers = (targetIds: string[]) =>
+                          f.db
+                            .collection("bookletWork")
+                            .updateOne(
+                              { _id: prepare._id as never },
+                              { $set: { targetIds } },
+                            );
+                        const other = subject.artifacts[0].id;
+                        await f.db.collection("bookletRevisions").insertOne({
+                          _id: "other-accepted" as never,
+                          ownerId: actor.uid,
+                          productionId: p._id,
+                          documentVersion: 2,
+                          ordinal: 9995,
+                          artifactId: other,
+                          subjectId,
+                          sources: [],
+                          createdAt: new Date(madeAt + 30_000),
+                        });
+                        await f.db.collection("bookletProductions").updateOne(
+                          { _id: p._id as never },
+                          {
+                            $set: {
+                              "subjects.$[].artifacts.$[a].currentRevisionId":
+                                "other-accepted",
+                              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                                "other-accepted",
+                            },
+                          },
+                          { arrayFilters: [{ "a.id": other }] },
+                        );
+                        await covers([targetId, other]);
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        await covers([targetId]);
+                        // Nor is a picture still waiting to be accepted.
+                        await picture(madeAt + 30_000);
+                        await setTarget("raincoat", "older-picture");
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                      } finally {
+                        await f.db
+                          .collection("bookletWork")
+                          .deleteOne({ _id: made._id as never });
+                        await f.db.collection("bookletRevisions").deleteMany({
+                          _id: {
+                            $in: ["raincoat", "other-accepted"] as never[],
+                          },
+                        });
+                        await f.db
+                          .collection("bookletProductions")
+                          .replaceOne({ _id: p._id as never }, held);
+                      }
+                    }
                   } finally {
                     await f.db
                       .collection("bookletWork")
@@ -5019,6 +5165,152 @@ test("booklet repositories preserve embedded identities and transactional bounda
             ),
             /Go on with the next step: initial already made this work and it is accepted\./,
           );
+          // A failed attempt whose retry made the work is answered by the retry: naming the
+          // failure asked for a finding that cannot exist, and the book paused (#251,
+          // staging 2026-12-27, compose-pages-after-sam-change).
+          const sendAgain = () =>
+            f.write((m) =>
+              f.v2.dispatchWork("production-v2", {
+                ...m,
+                callId: disguised.callId,
+                requestHash: disguised.requestHash,
+              }),
+            );
+          const works = f.db.collection("bookletWork");
+          const first = (await works.findOne({ callId: initial.callId }))!;
+          const retried = {
+            ...first,
+            _id: "initial-retried" as never,
+            callId: "initial-retried",
+            actionKey: fingerprint("initial-retried"),
+            retryOrdinal: 1,
+            createdAt: new Date(first.createdAt.getTime() + 1000),
+          };
+          const failure = { items: [], reason: "contract" };
+          try {
+            await works.updateOne(
+              { _id: first._id },
+              { $set: { status: "failed", resultPayload: failure } },
+            );
+            await assert.rejects(
+              sendAgain(),
+              /Add correction metadata: .* by initial \(failed\)/,
+            );
+            await works.insertOne(retried);
+            await assert.rejects(
+              sendAgain(),
+              /Go on with the next step: initial-retried already made this work/,
+            );
+            // Work made before the failure, or for only some of the targets, is no answer.
+            for (const change of [
+              { createdAt: new Date(first.createdAt.getTime() - 1000) },
+              { targetIds: ["story-v2"] },
+            ]) {
+              await works.updateOne({ _id: retried._id }, { $set: change });
+              await assert.rejects(
+                sendAgain(),
+                /Add correction metadata: .* by initial \(failed\)/,
+              );
+              await works.replaceOne({ _id: retried._id }, retried);
+            }
+          } finally {
+            await works.deleteOne({ _id: retried._id });
+            await works.replaceOne({ _id: first._id }, first);
+          }
+          // With every page accepted only the page list is left, so the refusal says so
+          // instead of sending the Manager back into finished work (same book).
+          const { storyPages, includeCover } = live.creativeConfigSnapshot;
+          const pages = storyPages + (includeCover ? 1 : 0);
+          const whole = (made: number) =>
+            [
+              ...live.subjects,
+              ...Array.from({ length: made }, (_, n) => ({
+                id: `made-page-${n}`,
+                kind: "page",
+                label: `Page ${n}`,
+                pageRole: "story",
+                artifacts: [{ id: `made-page-${n}-image`, kind: "page-image" }],
+              })),
+            ].map((s) => ({
+              ...s,
+              artifacts: s.artifacts.map((a) => ({
+                ...a,
+                currentRevisionId: `${a.id}-accepted`,
+                acceptedRevisionId: `${a.id}-accepted`,
+              })),
+            }));
+          await setSubjects(whole(pages));
+          await assert.rejects(
+            sendAgain(),
+            /Finish the book: initial already made this and every page is accepted\. Revise nothing more; index and save the book-manifest next/,
+          );
+          await setSubjects(whole(pages - 1));
+          await assert.rejects(
+            sendAgain(),
+            /Go on with the next step: initial/,
+          );
+          await setSubjects(whole(Math.max(pages, 2)));
+          const goOn = /Go on with the next step: initial already made/;
+          // A creator's change still open may have pages left, though all look accepted.
+          const books = f.db.collection("bookletProductions");
+          const book = { _id: "production-v2" as never };
+          const before = (await books.findOne(book))!;
+          const old = "made-page-0-image-accepted" as never;
+          try {
+            await books.updateOne(book, {
+              $set: { openRevisionChargeIds: ["open-change"] },
+            });
+            await assert.rejects(sendAgain(), goOn);
+            await books.replaceOne(book, before);
+            // Nor are two closed changes, a page each, finished with one page remade.
+            const since = Date.now() - 60_000;
+            const allocations = f.db.collection("consumptionAllocations");
+            const remade = (n: number) =>
+              f.db.collection("bookletRevisions").insertOne({
+                _id: `made-page-${n}-image-accepted` as never,
+                ownerId: before.ownerId,
+                productionId: "production-v2",
+                documentVersion: 2,
+                ordinal: 9990 + n,
+                artifactId: `made-page-${n}-image`,
+                sources: [],
+                createdAt: new Date(since + 30_000),
+              });
+            await allocations.insertMany(
+              [0, 1].map((n) => ({
+                _id: `asked-page-${n}` as never,
+                subjectId: `made-page-${n}`,
+                ownerId: before.ownerId,
+                orderId: before.orderId,
+                chargeId: `change-${n}`,
+                revoked: false,
+                category: "page",
+                createdAt: new Date(since),
+              })),
+            );
+            await remade(0);
+            await assert.rejects(sendAgain(), goOn);
+            await remade(1);
+            await assert.rejects(sendAgain(), /Finish the book: initial/);
+            await allocations.deleteMany({ chargeId: /^change-/ });
+            await f.db
+              .collection("bookletRevisions")
+              .deleteMany({ artifactId: /^made-page-/ });
+            // So may a page made from older work.
+            await f.db.collection("bookletRevisions").insertOne({
+              _id: old,
+              ownerId: before.ownerId,
+              productionId: "production-v2",
+              documentVersion: 2,
+              ordinal: 9994,
+              artifactId: "made-page-0-image",
+              sources: [{ artifactId: "story-v2", revisionId: "older-story" }],
+            });
+            await assert.rejects(sendAgain(), goOn);
+          } finally {
+            await books.replaceOne(book, before);
+            await f.db.collection("bookletRevisions").deleteOne({ _id: old });
+          }
         } finally {
           await setSubjects(live.subjects);
         }
@@ -5163,6 +5455,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /every target/,
         );
+        const exhausted = {
+          ...initial,
+          callId: "fourth-correction",
+          runId: "yet-another-run",
+          actionKey: fingerprint("fourth"),
+          requestHash: fingerprint("fourth-request"),
+          correction,
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
+        );
         for (let n = 1; n <= 4; n++) {
           // Independent target repairs do not spend each other's allowance.
           const targetIds =
@@ -5213,17 +5516,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             Math.max(1, n - 1),
           );
         }
-        const exhausted = {
-          ...initial,
-          callId: "fourth-correction",
-          runId: "yet-another-run",
-          actionKey: fingerprint("fourth"),
-          requestHash: fingerprint("fourth-request"),
-          correction,
-        };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
-        );
+        // Registered while the allowance lasted, it is refused at its dispatch.
         await assert.rejects(
           f.write((m) =>
             f.v2.dispatchWork("production-v2", {
@@ -5271,16 +5564,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
               findingIds: ["missing-text"],
             },
           };
-          await f.write((m) =>
-            f.v2.registerWork("production-v2", { ...m, ...subset }),
-          );
+          // Past the allowance it is refused before it is registered (#251).
           await assert.rejects(
             f.write((m) =>
-              f.v2.dispatchWork("production-v2", {
-                ...m,
-                callId: subset.callId,
-                requestHash: subset.requestHash,
-              }),
+              f.v2.registerWork("production-v2", { ...m, ...subset }),
             ),
             /correction allowance is exhausted/,
           );
@@ -5332,16 +5619,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
           callId: "image-correction-2",
           actionKey: fingerprint("image-correction-2"),
         };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...extraImage }),
-        );
+        // Past the allowance it is refused before it is registered (#251).
         await assert.rejects(
           f.write((m) =>
-            f.v2.dispatchWork("production-v2", {
-              ...m,
-              callId: extraImage.callId,
-              requestHash: extraImage.requestHash,
-            }),
+            f.v2.registerWork("production-v2", { ...m, ...extraImage }),
           ),
           /correction allowance is exhausted/,
         );

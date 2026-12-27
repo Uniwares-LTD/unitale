@@ -3014,9 +3014,10 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               composed.replies.length,
           );
           t.diagnostic(commands.join(", "));
-          // The plan's P2 exit: below 101 (101 in the R2 profile).
+          // The plan's P2 exit was below 101; reading ahead and sending the new records
+          // together left 62 (issue 271).
           assert.ok(
-            commands.length < 101,
+            commands.length < 75,
             commands.length + " commands: " + commands.join(", "),
           );
           // 4. The five pictures: prepare, then the app generates, retains, saves and reviews each.
@@ -3095,18 +3096,638 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
       await reset();
       await db.collection("bookletCallOrigins").deleteMany({});
     };
+    // A creator's story change, walked from the outline until nothing is made from older
+    // work (#251: book 2 paused at three steps in a row, each hidden from tests of one step
+    // whose replies held everything the app asked for). Only the
+    // payment is a fixture, each reply passes the real workflow's own checks, and each variant is a
+    // reply those checks allow.
+    const heroes = ["hero-a", "hero-b"];
+    const described = (id: string, text: string) => ({
+      kind: "description",
+      subjectId: id,
+      content: {
+        name: id,
+        subjectKind: id.startsWith("place-") ? "location" : "character",
+        description: text,
+        establishedFacts: [],
+        continuityConstraints: [],
+      },
+    });
+    const listed = (subjectIds: string[]) => ({
+      kind: "roster",
+      subjectId: "book-subject",
+      content: { subjectIds },
+    });
+    const changed = "Lives in the forest now.";
+    const variants: Record<
+      string,
+      {
+        cast: object[];
+        locations: object[];
+        roster: string[];
+        afresh?: string;
+        each?: boolean;
+      }
+    > = {
+      // The planner may not name someone new in a revise: the app asks again afresh, and
+      // indexes the newcomer itself. The Manager here only follows `reviseNext`.
+      "a new character": {
+        cast: [
+          listed([...heroes, "dog"]),
+          described("hero-a", changed),
+          described("dog", changed),
+        ],
+        locations: [described("place-a", changed)],
+        roster: ["dog", "hero-a", "hero-b", "place-a"],
+        afresh: "roster",
+      },
+      "a new character, asked one item per character": {
+        cast: [
+          listed([...heroes, "dog"]),
+          described("hero-a", changed),
+          described("dog", changed),
+        ],
+        locations: [described("place-a", changed)],
+        roster: ["dog", "hero-a", "hero-b", "place-a"],
+        afresh: "roster",
+        each: true,
+      },
+      "a new place": {
+        cast: heroes.map((id) => described(id, changed)),
+        locations: [
+          listed(["place-a", "place-b"]),
+          described("place-a", changed),
+          described("place-b", changed),
+        ],
+        roster: ["hero-a", "hero-b", "place-a", "place-b"],
+        afresh: "place-a-description",
+      },
+      "a roster that lists the places too": {
+        cast: [listed([...heroes, "place-a", "place-new"])],
+        locations: [described("place-a", changed)],
+        roster: ["hero-a", "hero-b", "place-a"],
+      },
+      "one of two characters, no roster": {
+        cast: [described("hero-a", changed)],
+        locations: [described("place-a", changed)],
+        roster: ["hero-a", "hero-b", "place-a"],
+      },
+      "both characters, no roster": {
+        cast: heroes.map((id) => described(id, changed)),
+        locations: [described("place-a", changed)],
+        roster: ["hero-a", "hero-b", "place-a"],
+      },
+      "the roster only": {
+        cast: [listed(heroes)],
+        locations: [listed(["place-a"])],
+        roster: ["hero-a", "hero-b", "place-a"],
+      },
+      "a roster without one character": {
+        cast: [listed(["hero-a"]), described("hero-a", changed)],
+        locations: [described("place-a", changed)],
+        roster: ["hero-a", "place-a"],
+      },
+      everything: {
+        cast: [listed(heroes), ...heroes.map((id) => described(id, changed))],
+        locations: [listed(["place-a"]), described("place-a", changed)],
+        roster: ["hero-a", "hero-b", "place-a"],
+      },
+    };
+    for (const [variant, replies] of Object.entries(variants))
+      await named(
+        "a story change reaches every later step when the cast returns " +
+          variant +
+          " (#251)",
+        async () => {
+          const book = "book-subject";
+          const charge = "forest-change";
+          const pages = ["page-1", "page-2"];
+          const call = (
+            callId: string,
+            service: string,
+            operation: string,
+            items: object[],
+            sources: string[],
+            rest: object = {},
+          ) => ({
+            action: "service",
+            final: true,
+            service,
+            callId,
+            operation,
+            items,
+            sources,
+            ...rest,
+          });
+          const art = (
+            subjectId: string,
+            artifactId: string,
+            kind: string,
+          ) => ({
+            subjectId,
+            artifactId,
+            kind,
+          });
+          const contextOf = (prompt: string) =>
+            JSON.parse(
+              prompt.slice(
+                prompt.lastIndexOf("Context:\n") + "Context:\n".length,
+                prompt.lastIndexOf(replyMark),
+              ),
+            );
+          const contents = async () => {
+            const found: Record<string, any> = {};
+            for (const s of (await production()).subjects)
+              for (const a of s.artifacts)
+                found[a.id] = {
+                  artifact: a,
+                  row: await db
+                    .collection("bookletRevisions")
+                    .findOne({ _id: a.currentRevisionId }),
+                };
+            return found;
+          };
+          try {
+            await fake(true);
+            await fresh();
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: {
+                  "creativeConfigSnapshot.storyPages": pages.length,
+                  "creativeConfigSnapshot.includeCover": false,
+                },
+              },
+            );
+            await executionLimits({ maxTextCalls: 80, maxImageCalls: 40 });
+            noRefusals(
+              await journey({
+                decisions: [
+                  [
+                    indexed("concept", "concept"),
+                    call(
+                      "s-concept",
+                      "story-planner",
+                      "concept",
+                      [{ targetId: book }],
+                      [],
+                    ),
+                  ],
+                  [
+                    indexed("outline", "outline"),
+                    call(
+                      "s-outline",
+                      "story-planner",
+                      "outline",
+                      [{ targetId: book }],
+                      ["concept"],
+                    ),
+                  ],
+                  [
+                    {
+                      action: "index",
+                      subjects: [
+                        ...heroes.map((id) => ({
+                          id,
+                          kind: "character",
+                          label: id,
+                          pageRole: null,
+                        })),
+                        {
+                          id: "place-a",
+                          kind: "location",
+                          label: "Place",
+                          pageRole: null,
+                        },
+                      ],
+                      artifacts: [
+                        art(book, "roster", "roster"),
+                        ...[...heroes, "place-a"].map((id) =>
+                          art(id, id + "-description", "description"),
+                        ),
+                      ],
+                    },
+                    call(
+                      "s-cast",
+                      "story-planner",
+                      "cast",
+                      [{ targetIds: heroes }],
+                      ["concept", "outline"],
+                    ),
+                  ],
+                  [
+                    call(
+                      "s-places",
+                      "story-planner",
+                      "locations",
+                      [{ targetIds: ["place-a"] }],
+                      ["concept", "outline"],
+                    ),
+                  ],
+                  [
+                    call(
+                      "s-story",
+                      "manuscript",
+                      "write",
+                      [{ targetId: book }],
+                      ["concept", "outline"],
+                    ),
+                  ],
+                  [
+                    indexed("style", "style"),
+                    call(
+                      "s-style",
+                      "art-director",
+                      "style",
+                      [{ targetId: book }],
+                      ["concept", "outline"],
+                    ),
+                  ],
+                  [
+                    {
+                      action: "index",
+                      artifacts: heroes.map((id) =>
+                        art(id, id + "-spec", "image-spec"),
+                      ),
+                    },
+                    call(
+                      "s-specs",
+                      "art-director",
+                      "character_spec",
+                      heroes.map((id) => ({ targetId: id })),
+                      ["style"],
+                    ),
+                  ],
+                  [
+                    {
+                      action: "index",
+                      subjects: pages.map((id) => ({
+                        id,
+                        kind: "page",
+                        label: id,
+                        pageRole: "story",
+                      })),
+                      artifacts: [
+                        art(book, "book-layout", "book-layout"),
+                        ...pages.map((id) =>
+                          art(id, id + "-spec", "page-spec"),
+                        ),
+                      ],
+                    },
+                    call(
+                      "s-layout",
+                      "page-composer",
+                      "paginate",
+                      [
+                        {
+                          targetId: book,
+                          input: {
+                            pages: pages.map((id) => ({ id, role: "story" })),
+                          },
+                        },
+                      ],
+                      ["story", "style", "roster"],
+                    ),
+                  ],
+                  [
+                    call(
+                      "s-compose",
+                      "page-composer",
+                      "compose",
+                      [{ targetIds: pages, input: { pageIds: pages } }],
+                      ["book-layout"],
+                    ),
+                  ],
+                  pause,
+                ],
+              }),
+            );
+            // The creator's change, paid for, as `lifecycle-v2` leaves it for the new Run.
+            await db.collection("consumptionAllocations").insertOne({
+              _id: charge as never,
+              orderId: "order",
+              ownerId: "owner",
+              chargeId: charge,
+              category: "story",
+              revoked: false,
+              createdAt: new Date(),
+            });
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: {
+                  revisionChargeId: charge,
+                  openRevisionChargeIds: [charge],
+                },
+              },
+            );
+            const before = await contents();
+            for (const [id, { artifact }] of Object.entries(before))
+              assert.ok(
+                artifact.currentRevisionId &&
+                  artifact.acceptedRevisionId === artifact.currentRevisionId,
+                id + " is made and accepted before the change",
+              );
+            await fake(false);
+            // What each specialist returns: its own saved content again, changed a little.
+            const again = (id: string, edit: (content: any) => void) => {
+              const content = structuredClone(before[id].row.content);
+              edit(content);
+              return content;
+            };
+            const respond = (role: string) => (request: string) => {
+              const { operation, items } = JSON.parse(request);
+              const proposals = (item: any): object[] => {
+                const targets: string[] = item.targetIds ?? [item.targetId];
+                if (operation === "cast") return replies.cast;
+                if (operation === "locations") return replies.locations;
+                const ids: Record<string, string[]> = {
+                  outline: ["outline"],
+                  write: ["story"],
+                  revise: ["story"],
+                  style: ["style"],
+                  paginate: ["book-layout"],
+                };
+                return (
+                  ids[operation] ?? targets.map((id) => id + "-spec")
+                ).map((id) => ({
+                  kind: before[id].row.content.kind,
+                  subjectId: ids[operation] ? book : id.replace(/-spec$/, ""),
+                  content: again(id, (content) => {
+                    if (content.kind === "outline")
+                      content.summary = "Now in a forest.";
+                    if (content.kind === "manuscript")
+                      content.units[0].texts[0].text += " In the forest.";
+                    // The pages carry the story's text exactly.
+                    if (content.kind === "book-layout") {
+                      const span = content.pages[0].panels[0].lettering[0];
+                      span.text += " In the forest.";
+                      span.end = span.start + [...span.text].length;
+                    }
+                  }),
+                }));
+              };
+              return pack(role, request, {
+                items: items.map((item: any) => ({
+                  itemId: item.itemId,
+                  status: "succeeded",
+                  proposals: proposals(item),
+                })),
+              });
+            };
+            const passed = (request: string) =>
+              pack("quality-reviewer", request, {
+                items: JSON.parse(request).items.map((item: any) => ({
+                  itemId: item.itemId,
+                  status: "succeeded",
+                  proposals: [
+                    {
+                      kind: "assessment",
+                      subjectId: item.input.targetIds[0],
+                      content: {
+                        coverage: {},
+                        disposition: "pass",
+                        findings: [],
+                        limitations: [],
+                      },
+                    },
+                  ],
+                })),
+              });
+            const revise = async (artifactId: string, n: number) => {
+              const subject = (await production()).subjects.find((s: any) =>
+                s.artifacts.some((a: any) => a.id === artifactId),
+              );
+              const kind = subject.artifacts.find(
+                (a: any) => a.id === artifactId,
+              ).kind;
+              const feedback = "The story moved to a forest.";
+              const one = [{ targetId: subject.id, feedback }];
+              const rest = { intent: "revise" };
+              const id = "again-" + n;
+              switch (kind) {
+                case "outline":
+                  return [
+                    call(
+                      id,
+                      "story-planner",
+                      "outline",
+                      one,
+                      ["concept"],
+                      rest,
+                    ),
+                  ];
+                // As its instructions say, the Manager does not call these two final.
+                case "roster":
+                case "description": {
+                  const place = subject.kind === "location";
+                  return [
+                    call(
+                      id,
+                      "story-planner",
+                      place ? "locations" : "cast",
+                      replies.each && !place
+                        ? heroes.map((targetId) => ({ targetId, feedback }))
+                        : [{ targetId: book, feedback }],
+                      ["concept", "outline"],
+                      {
+                        ...rest,
+                        final: false,
+                      },
+                    ),
+                  ];
+                }
+                case "manuscript":
+                  return [
+                    call(
+                      id,
+                      "manuscript",
+                      "write",
+                      one,
+                      ["concept", "outline"],
+                      rest,
+                    ),
+                  ];
+                case "style":
+                  return [
+                    call(
+                      id,
+                      "art-director",
+                      "style",
+                      one,
+                      ["concept", "outline"],
+                      rest,
+                    ),
+                  ];
+                case "image-spec":
+                  return [
+                    call(
+                      id,
+                      "art-director",
+                      "character_spec",
+                      one,
+                      ["style"],
+                      rest,
+                    ),
+                  ];
+                case "book-layout":
+                  return [
+                    call(
+                      id,
+                      "page-composer",
+                      "paginate",
+                      [
+                        {
+                          ...one[0],
+                          input: {
+                            pages: pages.map((p) => ({ id: p, role: "story" })),
+                          },
+                        },
+                      ],
+                      ["story", "style", "roster"],
+                      rest,
+                    ),
+                  ];
+                case "page-spec":
+                  return [
+                    call(
+                      id,
+                      "page-composer",
+                      "compose",
+                      [
+                        {
+                          targetIds: [subject.id],
+                          input: { pageIds: [subject.id] },
+                          feedback,
+                        },
+                      ],
+                      ["book-layout"],
+                      rest,
+                    ),
+                  ];
+              }
+              throw new Error("No step revises " + artifactId);
+            };
+            const sent: string[] = [];
+            const step = async (prompt: string) => {
+              const context = contextOf(prompt);
+              const next = /^Revise (\S+) first/.exec(context.reviseNext ?? "");
+              if (!next) {
+                sent.push("end");
+                return pause;
+              }
+              // The same work named twice means a step that never finishes. (The walk turns
+              // an error thrown here into a stopped Run, so it is recorded instead.)
+              if (next[1] === replies.afresh && sent.at(-1) === next[1]) {
+                sent.push(next[1] + " afresh");
+                return revise(next[1], sent.length);
+              }
+              if (sent.includes(next[1])) {
+                sent.push(next[1] + " again: " + context.reviseNext);
+                return pause;
+              }
+              sent.push(next[1]);
+              return revise(next[1], sent.length);
+            };
+            const run = await journey({
+              decisions: [
+                async () => {
+                  sent.push("outline");
+                  return revise("outline", 1);
+                },
+                ...Array.from({ length: 24 }, () => step),
+              ],
+              children: {
+                "story-planner": respond("story-planner"),
+                manuscript: respond("manuscript"),
+                "art-director": respond("art-director"),
+                "page-composer": respond("page-composer"),
+                "quality-reviewer": passed,
+              },
+            });
+            t.diagnostic(variant + ": " + sent.join(" > "));
+            noRefusals(run);
+            assert.equal(sent.at(-1), "end");
+            // What the planner's checks refused, and nothing else failed.
+            assert.deepEqual(
+              (
+                await db
+                  .collection("bookletWork")
+                  .find({ callId: /^again-/, status: { $ne: "succeeded" } })
+                  .toArray()
+              ).map((w) => w.failureReason),
+              replies.afresh ? ["contract: Revision escaped target"] : [],
+            );
+            const after = await contents();
+            const current = new Set(
+              Object.values(after).map((x) => x.artifact.currentRevisionId),
+            );
+            for (const [id, { artifact, row }] of Object.entries(after)) {
+              assert.equal(
+                artifact.acceptedRevisionId,
+                artifact.currentRevisionId,
+                id + " is accepted",
+              );
+              for (const source of row.sources)
+                assert.ok(
+                  source.artifactId === id || current.has(source.revisionId),
+                  id + " is made from the current " + source.artifactId,
+                );
+            }
+            assert.deepEqual(
+              [...after.roster.row.content.subjectIds].sort(),
+              replies.roster,
+            );
+            const kept = (id: string) =>
+              [...replies.cast, ...replies.locations].some(
+                (x: any) => x.subjectId === id,
+              )
+                ? changed
+                : before[id + "-description"].row.content.description;
+            for (const id of [...heroes, "place-a"])
+              assert.equal(
+                after[id + "-description"].row.content.description,
+                kept(id),
+                id,
+              );
+            assert.match(
+              after.story.row.content.units[0].texts[0].text,
+              /In the forest/,
+            );
+          } finally {
+            await db
+              .collection("consumptionAllocations")
+              .deleteOne({ _id: charge as never });
+            await fake(false);
+            await executionLimits({
+              maxTextCalls: p.creativeConfigSnapshot.execution.maxTextCalls,
+              maxImageCalls: p.creativeConfigSnapshot.execution.maxImageCalls,
+            });
+          }
+        },
+      );
     // The Manager sends specifications as final; the rule is the same either way.
-    // A failed item is not sent again as new work, but a final step still keeps its sibling.
-    for (const [final, second] of [
-      [false, "needs_input"],
-      [true, "needs_input"],
-      [true, "failed"],
-    ] as const)
+    // An item that failed is sent again too: nothing else can make it (staging 2026-12-27).
+    // As often as the book's retry allowance for text work, so a broken specialist ends.
+    // `whole`: the request failed whole first, and its retry made the first item only.
+    for (const [final, second, allowance, whole] of [
+      [false, "needs_input", 1, false],
+      [true, "needs_input", 1, false],
+      [true, "failed", 1, false],
+      [true, "failed", 0, false],
+      [true, "failed", 1, true],
+    ] as const) {
+      const both = whole ? "both-retry" : "both";
+      let calls = 0;
+      const again = second === "needs_input" || allowance > 0;
       await named(
         "an item that made nothing (" +
           second +
-          ") leaves its made sibling, and is sent again if it only asked, final " +
+          ") leaves its made sibling, and is sent again within its allowance of " +
+          allowance +
+          ", final " +
           final +
+          (whole ? ", after failing whole" : "") +
           " (#251)",
         async () => {
           const samples = ["sample-1", "sample-2"];
@@ -3129,12 +3750,15 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           try {
             await fake(true);
             await fresh();
-            await db
-              .collection("bookletProductions")
-              .updateOne(
-                { _id: "production" as never },
-                { $set: { "creativeConfigSnapshot.styleSamples": 2 } },
-              );
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $set: {
+                  "creativeConfigSnapshot.styleSamples": 2,
+                  "retryPolicy.paidLlm": allowance,
+                },
+              },
+            );
             const run = await journey({
               decisions: [
                 async () => [
@@ -3173,19 +3797,35 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                     specs("both", samples),
                   ];
                 },
-                // The first was made: sending it again is still a repeat.
-                [specs("again-1", ["sample-1"], { note: "Again." })],
-                // The second made nothing, so it is new work.
-                ...(second === "needs_input"
+                ...(whole
                   ? [
                       async () => {
-                        await fake(true);
+                        await db
+                          .collection("bookletWork")
+                          .updateOne(
+                            { callId: "both" },
+                            { $set: { retryNotBefore: new Date(0) } },
+                          );
+                        const again = specs(both, samples);
                         return [
-                          specs("again-2", ["sample-2"], { note: "At dusk." }),
+                          {
+                            ...again,
+                            registration: {
+                              ...again.registration,
+                              retryOf: "both",
+                            },
+                          },
                         ];
                       },
                     ]
                   : []),
+                // The first was made: sending it again is still a repeat.
+                [specs("again-1", ["sample-1"], { note: "Again." })],
+                // The second made nothing, so it is new work.
+                async () => {
+                  await fake(true);
+                  return [specs("again-2", ["sample-2"], { note: "At dusk." })];
+                },
                 pause,
               ],
               children: {
@@ -3193,42 +3833,50 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 "quality-reviewer": (request) => verdict(request, "pass"),
                 "art-director": (request) =>
                   pack("art-director", request, {
-                    items: [
-                      {
-                        itemId: "item-sample-1",
-                        status: "succeeded",
-                        proposals: [
-                          {
-                            subjectId: "sample-1",
-                            kind: "image-spec",
-                            content: {
-                              purpose: "A lantern in the woods.",
-                              requiredFeatures: [],
-                              style: {},
+                    items:
+                      whole && !calls++
+                        ? samples.map((id) => ({
+                            itemId: "item-" + id,
+                            status: "failed",
+                            proposals: [],
+                            limitations: ["Broken."],
+                          }))
+                        : [
+                            {
+                              itemId: "item-sample-1",
+                              status: "succeeded",
+                              proposals: [
+                                {
+                                  subjectId: "sample-1",
+                                  kind: "image-spec",
+                                  content: {
+                                    purpose: "A lantern in the woods.",
+                                    requiredFeatures: [],
+                                    style: {},
+                                  },
+                                },
+                              ],
+                              limitations: [],
                             },
-                          },
-                        ],
-                        limitations: [],
-                      },
-                      {
-                        itemId: "item-sample-2",
-                        status: second,
-                        proposals: [],
-                        limitations: ["Which time of day?"],
-                      },
-                    ],
+                            {
+                              itemId: "item-sample-2",
+                              status: second,
+                              proposals: [],
+                              limitations: ["Which time of day?"],
+                            },
+                          ],
                   }),
               },
             });
             const refused = run.replies
               .filter((r) => r.refusal)
               .map((r) => r.refusal.reason);
-            // Only the made sample's repeat, not the other's.
+            // The made sample's repeat, and the other's only once its allowance is used up.
             assert.equal(
               refused.filter((reason) =>
-                /already attempted by both \(partial\)/.test(reason),
+                reason.includes("already attempted by both"),
               ).length,
-              1,
+              again ? 1 : 2,
               JSON.stringify(refused),
             );
             const resent = await db
@@ -3236,7 +3884,8 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               .findOne({ callId: "again-2" });
             assert.equal(
               resent?.status,
-              second === "needs_input" ? "succeeded" : undefined,
+              again ? "succeeded" : undefined,
+              JSON.stringify(refused),
             );
             // A final result keeps what was made, though a sibling item made nothing.
             const kept = await db
@@ -3250,7 +3899,15 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 targetIds: ["sample-2-spec"],
                 status: second,
                 ...(second === "failed"
-                  ? { failureReason: "Which time of day?" }
+                  ? {
+                      failureReason: "Which time of day?",
+                      ...(again
+                        ? {
+                            recovery:
+                              "Send only this item again as new work with a fresh callId: do not pause.",
+                          }
+                        : {}),
+                    }
                   : { limitations: ["Which time of day?"] }),
               },
             ];
@@ -3259,7 +3916,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             for (const reply of run.replies) {
               if (!reply.context) continue;
               const facts: any[] = JSON.parse(reply.context).work ?? [];
-              const row = facts.find((w) => w.callId === "both");
+              const row = facts.find((w) => w.callId === both);
               if (row?.status !== "partial") continue;
               const answered = facts.some(
                 (w) => w.callId === "again-2" && w.status === "succeeded",
@@ -3270,12 +3927,19 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
               else named++;
             }
             assert.ok(named >= 2, "named in " + named + " contexts");
-            assert.equal(settled > 0, second === "needs_input");
+            assert.equal(settled > 0, again);
           } finally {
+            await db
+              .collection("bookletProductions")
+              .updateOne(
+                { _id: "production" as never },
+                { $set: { "retryPolicy.paidLlm": p.retryPolicy.paidLlm } },
+              );
             await fake(false);
           }
         },
       );
+    }
     if (process.env.DECIDE_CORPUS_OUT)
       writeFileSync(
         process.env.DECIDE_CORPUS_OUT,

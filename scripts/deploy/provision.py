@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 from ipaddress import ip_network
-from environment import ROOT, load
+from environment import ROOT, load, assets_required
 from providers import API, Resources, ProviderError
 
 
@@ -162,6 +162,13 @@ def provision(config, host, resources, apply, credentials, checkout, uid=None):
         print("Preview: shared routes are managed only by the owner workflow; no release will start")
         return
     host.prepare()
+    # Object-store credentials are placed on the host beforehand (ADR 0001); stop before any
+    # provider change when one is missing, naming the setting and never a value.
+    placed = read_runtime(host.directory / "runtime.env")
+    for name in (("ASSET_S3_ACCESS_KEY_ID", "ASSET_S3_SECRET_ACCESS_KEY")
+                 if assets_required(json.loads((checkout / "project.config.json").read_text())) else ()):
+        if not placed.get(name):
+            raise ValueError("Missing private asset storage setting " + name + " in the host's runtime.env")
     if state is None:
         state = {"identity": host.identity(), "databasePassword": random_secrets.token_urlsafe(32)}
         host.save_state(state)  # Persist before creating the Atlas user: reruns reuse it.

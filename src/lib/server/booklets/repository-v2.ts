@@ -16,6 +16,7 @@ import {
   turnReferences,
   type BookletTurn,
 } from "../../../project/booklets/turn-contract";
+import { callLimits } from "./change-allowance";
 import { changeProblemReasons, proposalScope } from "./change-scope";
 import type { CreditActor } from "../store/credit-types";
 import { fingerprint } from "../foundation/canonical";
@@ -48,6 +49,11 @@ import {
   humanRequestInputV2Schema,
   humanRequestV2Schema,
   askedForInputAbout,
+  failedBesideMade,
+  keptContent,
+  leftOutOfWhole,
+  namedBeyondRevision,
+  failedBeforeAnswers,
   onlyAskedForInput,
 } from "./documents-v2";
 import { bookletMedia, type BookletAsset } from "./media";
@@ -303,6 +309,9 @@ function changeRecorded(p: Pick<ProductionV2, "checkpoint">) {
     (asked as { change?: unknown }).change !== undefined
   );
 }
+
+const correctionsUsedUp =
+  "Ask the creator what to do with this item: its correction allowance is exhausted.";
 
 export function bookletRepositoryV2(
   db: Db,
@@ -743,6 +752,138 @@ export function bookletRepositoryV2(
       ),
     );
   }
+  /** The attempt that already made this work for the creator's current change: every
+   * target was saved after that attempt began and is accepted. */
+  async function changeAlreadyMade(
+    p: ProductionV2,
+    row: WorkV2,
+    session: ClientSession,
+  ) {
+    if (
+      row.correction ||
+      !p.revisionChargeId ||
+      p.currentManifestRevisionId !== null ||
+      !changeRecorded(p)
+    )
+      return;
+    const targets = p.subjects
+      .flatMap((s) => s.artifacts)
+      .filter((a) => row.targetIds.includes(a.id));
+    const accepted = targets.flatMap((a) =>
+      a.acceptedRevisionId && a.acceptedRevisionId === a.currentRevisionId
+        ? [a.acceptedRevisionId]
+        : [],
+    );
+    if (!accepted.length || accepted.length !== targets.length) return;
+    const saved = await revisions
+      .find(
+        { _id: { $in: accepted }, ownerId: actor.uid, productionId: p._id },
+        { session, projection: { createdAt: 1, revalidatedFrom: 1 } },
+      )
+      .toArray();
+    // A revalidated revision keeps older content under a new date: nothing was made.
+    if (
+      saved.length !== accepted.length ||
+      saved.some((revision) => revision.revalidatedFrom)
+    )
+      return;
+    const history = await correctionHistory(
+      p,
+      row,
+      p.revisionChargeId,
+      session,
+    );
+    return history.find(
+      (previous) =>
+        previous.status === "succeeded" &&
+        !onlyAskedForInput(previous.resultPayload) &&
+        row.targetIds.every((id) => previous.targetIds.includes(id)) &&
+        saved.every((revision) => revision.createdAt > previous.createdAt),
+    );
+  }
+  /** Whether every character, place, sample or page a creator's change names was made
+   * again since that change. A change's scope closes with the first one accepted, and the
+   * others look accepted as they were. Its allocations name them: the checkpoint forgets a
+   * change at the next question, and never holds one started in Book details. */
+  async function changesMade(p: ProductionV2, session: ClientSession) {
+    const asked = await db
+      .collection("consumptionAllocations")
+      .find(
+        {
+          ownerId: actor.uid,
+          orderId: p.orderId,
+          subjectId: { $ne: null },
+          revoked: false,
+        },
+        { session, projection: { subjectId: 1, createdAt: 1 } },
+      )
+      .toArray();
+    if (!asked.length) return true;
+    const acceptedOf = (subjectId: unknown) =>
+      p.subjects
+        .filter((s) => s.id === subjectId)
+        .flatMap((s) => s.artifacts.flatMap((a) => a.acceptedRevisionId ?? []));
+    const saved = await revisions
+      .find(
+        {
+          _id: { $in: asked.flatMap((a) => acceptedOf(a.subjectId)) },
+          ownerId: actor.uid,
+          productionId: p._id,
+        },
+        { session, projection: { createdAt: 1, revalidatedFrom: 1 } },
+      )
+      .toArray();
+    return asked.every((a) => {
+      const accepted = acceptedOf(a.subjectId);
+      return saved.some(
+        (r) =>
+          accepted.includes(r._id) &&
+          !r.revalidatedFrom &&
+          r.createdAt > new Date(String(a.createdAt)),
+      );
+    });
+  }
+  /** Whether only the page list is left: every planned page has its accepted picture,
+   * nothing waits for acceptance or was made from older work, and every creator's
+   * change is finished. */
+  const onlyPageListLeft = async (p: ProductionV2, session: ClientSession) => {
+    const made = p.subjects
+      .flatMap((s) => s.artifacts)
+      .filter((a) => a.kind !== "book-manifest");
+    const { storyPages, includeCover } = p.creativeConfigSnapshot;
+    return (
+      p.currentManifestRevisionId === null &&
+      !scopeCharges(p).length &&
+      made.every(
+        (a) =>
+          !!a.acceptedRevisionId &&
+          a.acceptedRevisionId === a.currentRevisionId,
+      ) &&
+      made.filter((a) => a.kind === "page-image").length >=
+        storyPages + (includeCover ? 1 : 0) &&
+      !(
+        await olderWork(
+          p,
+          made.map((a) => a.id),
+          session,
+          { projected: true },
+        )
+      ).size &&
+      (await changesMade(p, session))
+    );
+  };
+  // Told to revise later work when none was left, the Manager sent finished pages again
+  // until the book paused (#251, staging 2026-12-27).
+  const finishBook = (callId: string) =>
+    `Finish the book: ${callId} already made this and every page is accepted. Revise nothing more; index and save the book-manifest next unless it is saved, then review it with whole_book.`;
+  const changeMade = async (
+    p: ProductionV2,
+    callId: string,
+    session: ClientSession,
+  ) =>
+    (await onlyPageListLeft(p, session))
+      ? finishBook(callId)
+      : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -753,10 +894,13 @@ export function bookletRepositoryV2(
     {
       lockedStagesOpen = false,
       textCorrection = false,
+      dispatch,
     }: {
       lockedStagesOpen?: boolean;
       // A text dispatch or text revision (never a picture), for #251's rescue below.
       textCorrection?: boolean;
+      // The work being dispatched, so a change already made is answered as done.
+      dispatch?: WorkV2;
     } = {},
   ) {
     let scope = await scopeAllocations(p, session);
@@ -817,10 +961,18 @@ export function bookletRepositoryV2(
           if (lock && made && made.createdAt > lock.lockedAt) locked = null;
         }
       }
-      if (locked)
+      if (locked) {
+        // Said before the lock, which the Manager cannot fix: a creator's change sent
+        // again after its stage locked paused the book until it could not go on
+        // (#251, staging 2026-12-27).
+        const made =
+          dispatch && (await changeAlreadyMade(p, dispatch, session));
         throw bookletConflict(
-          `Choose a target in an open stage: the ${locked} stage is locked.`,
+          made
+            ? await changeMade(p, made.callId, session)
+            : `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
+      }
       if (!scope.length) continue;
       const inScope = () => {
         const allocated = scope.flatMap((charge) =>
@@ -1833,6 +1985,31 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 "Read the context again and retry: the correction task, target or funding identity changed.",
               );
+            // Refused before it is registered: a correction registered past its allowance
+            // could only pause the book at its dispatch (#251, decision 3). A picture's
+            // preparation is counted by its Generate; a retry is the same attempt.
+            if (!previous) {
+              const paid = {
+                ...value,
+                ...(value.category === "nonPaid"
+                  ? { operation: "generate", category: "paidImage" }
+                  : {}),
+              } as unknown as WorkV2;
+              const history = await correctionHistory(
+                p,
+                paid,
+                p.revisionChargeId ?? "platform",
+                session,
+              );
+              if (
+                value.targetIds.some(
+                  (targetId) =>
+                    correctionActions(history, targetId).size >=
+                    correctionLimit(p, family),
+                )
+              )
+                throw bookletConflict(correctionsUsedUp);
+            }
             const coveredTargets = new Set<string>();
             for (const findingId of value.correction.findingIds) {
               if (value.requestPayload !== undefined) {
@@ -1969,7 +2146,7 @@ export function bookletRepositoryV2(
               counted?.costs ?? (await bookletNativeCostsV2(db, p, session));
             const bounds =
               counted?.execution ?? (await bookletRunBoundsV2(db, p, session));
-            const limits = p.creativeConfigSnapshot.execution;
+            const limits = callLimits(p);
             if (
               (row.category === "paidLlm" &&
                 usage.paidLlm >= limits.maxTextCalls) ||
@@ -1994,6 +2171,7 @@ export function bookletRepositoryV2(
           )
             await guardCreativeTargets(p, row.targetIds, session, {
               textCorrection: row.service !== "image-executor",
+              dispatch: row,
             });
           // While work made from an older version of other work remains, only its own
           // revision (and the reviews that judge it) is dispatched: everything else is
@@ -2076,26 +2254,97 @@ export function bookletRepositoryV2(
             // A step that failed without any result left nothing to correct: a changed
             // request for the same target is a first attempt, not a correction. A
             // returned failed result was produced and paid for, so it still needs
-            // correction metadata. Correction counters count only rows that carry
+            // correction metadata, unless the creator has answered something else since
+            // (`failedBeforeAnswers`). Correction counters count only rows that carry
             // correction metadata, so they are unaffected.
             const subjectIds = p.subjects
               .filter((s) =>
                 s.artifacts.some((a) => row.targetIds.includes(a.id)),
               )
               .map((s) => s.id);
-            const attempted = row.correction
-              ? undefined
-              : history.find(
+            // A subject indexed but never described, asked for by itself for the first time.
+            const asked = p.subjects.filter(
+              (s) =>
+                s.kind !== "book" &&
+                s.artifacts.some((a) => row.targetIds.includes(a.id)),
+            );
+            const wholeBook = z
+              .object({
+                items: z.array(
+                  z.object({
+                    targetId: z.string().optional(),
+                    targetIds: z.array(z.string()).optional(),
+                  }),
+                ),
+              })
+              .safeParse(row.requestPayload)
+              .data?.items.some((item) =>
+                [item.targetId, ...(item.targetIds ?? [])].some((id) =>
+                  p.subjects.some((s) => s.id === id && s.kind === "book"),
+                ),
+              );
+            const neverMade = asked
+              .filter(
+                (s) =>
+                  asked.length === 1 &&
+                  !wholeBook &&
+                  s.artifacts.some(
+                    (a) => row.targetIds.includes(a.id) && !a.currentRevisionId,
+                  ),
+              )
+              .map((s) => s.id);
+            // A failed item beside a made one is sent again as new work, as often as a
+            // failed step is retried by itself. Its request may have failed whole before.
+            const failedBeside = history.filter(
+              (previous) =>
+                previous.actionKey !== row.actionKey &&
+                failedBesideMade(previous, subjectIds),
+            );
+            const sendAgain =
+              failedBeside.length <= p.retryPolicy[row.category]
+                ? new Set(failedBeside.map((previous) => previous.actionKey))
+                : new Set<string>();
+            const attempts = row.correction
+              ? []
+              : history.filter(
                   (previous) =>
                     previous.actionKey !== row.actionKey &&
                     !(
                       previous.status === "failed" &&
                       previous.resultPayload === undefined
                     ) &&
+                    !failedBeforeAnswers(previous, row, subjectIds) &&
                     !onlyAskedForInput(previous.resultPayload) &&
                     !askedForInputAbout(previous, subjectIds) &&
+                    !sendAgain.has(previous.actionKey) &&
+                    // The same work made afresh, so that it may name the new subject.
+                    !(
+                      namedBeyondRevision(previous.resultPayload) &&
+                      z
+                        .object({ intent: z.literal("create") })
+                        .safeParse(row.requestPayload).success
+                    ) &&
+                    !neverMade.some((id) => leftOutOfWhole(previous, id)) &&
                     !discarded.has(previous.callId),
                 );
+            // A failed attempt whose retry made all of this work is answered by the retry:
+            // naming the failure asked for a finding that cannot exist, and the book paused
+            // (#251, staging 2026-12-27).
+            const attempted =
+              attempts[0]?.status === "failed"
+                ? (attempts.find(
+                    (made) =>
+                      made.status === "succeeded" &&
+                      row.targetIds.every((id) =>
+                        made.targetIds.includes(id),
+                      ) &&
+                      attempts.every(
+                        (other) =>
+                          other.status !== "failed" ||
+                          other.createdAt < made.createdAt,
+                      ),
+                  ) ?? attempts[0])
+                : attempts[0];
             // Work already made and accepted is done: say so first, so the Manager goes
             // on rather than pausing on a refusal it cannot fix (staging 2026-12-21: a
             // creator's change, revised and accepted, was sent again and the book paused).
@@ -2134,8 +2383,10 @@ export function bookletRepositoryV2(
             if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
-                  ? `Go on with the creator's change: ${attempted.callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`
-                  : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
+                  ? await changeMade(p, attempted.callId, session)
+                  : (await onlyPageListLeft(p, session))
+                    ? finishBook(attempted.callId)
+                    : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
             if (attempted && !remake)
               throw bookletConflict(
@@ -2164,9 +2415,7 @@ export function bookletRepositoryV2(
                   !used.has(row.actionKey) &&
                   used.size >= correctionLimit(p, row.correction.family)
                 )
-                  throw bookletConflict(
-                    "Pause: the correction allowance is exhausted.",
-                  );
+                  throw bookletConflict(correctionsUsedUp);
               }
             }
           }
@@ -2670,6 +2919,11 @@ export function bookletRepositoryV2(
               );
               if (typeof scope === "string")
                 throw bookletConflict(changeProblemReasons[scope]);
+              // Nothing included is left and none can be bought (#251).
+              if (scope.soldOut)
+                throw bookletConflict(
+                  changeProblemReasons["change-not-offered"],
+                );
             }
           }
           // A creator's change made before the book is assembled ends when its work is
@@ -3501,6 +3755,40 @@ export function bookletRepositoryV2(
               proposals = envelope.items
                 .filter((item) => item.status === "succeeded")
                 .flatMap((item) => item.proposals);
+              if (
+                artifact.currentRevisionId &&
+                ["cast", "locations"].includes(observed.operation)
+              ) {
+                const kept = keptContent(
+                  observed,
+                  envelope.items.flatMap((item) => item.proposals),
+                  { subjectId: subject.id, kind: artifact.kind },
+                  (
+                    await revisions.findOne(
+                      {
+                        _id: artifact.currentRevisionId,
+                        ownerId: actor.uid,
+                        productionId: p._id,
+                      },
+                      { session },
+                    )
+                  )?.content,
+                  p.subjects,
+                );
+                if (
+                  kept &&
+                  !proposals.some(
+                    (proposal) =>
+                      proposal.subjectId === subject.id &&
+                      proposal.kind === artifact.kind,
+                  )
+                )
+                  proposals.push({
+                    subjectId: subject.id,
+                    kind: artifact.kind,
+                    content: kept,
+                  });
+              }
             }
             const matching = proposals.filter(
               (proposal) =>
@@ -3586,6 +3874,24 @@ export function bookletRepositoryV2(
                 ordinal: priorWrite.ordinal,
               };
             if (content.kind === "roster") {
+              // It may list the whole book's: only its own kind is taken, and the other
+              // kind is kept as it is below.
+              content = {
+                ...content,
+                subjectIds: content.subjectIds.filter(
+                  (subjectId) =>
+                    !p.subjects.some(
+                      (s) =>
+                        s.id === subjectId &&
+                        ["character", "location"].includes(s.kind) &&
+                        s.kind !== rosterKind,
+                    ) &&
+                    // Made again, a name it lists but nobody has or described is left out.
+                    (!artifact.currentRevisionId ||
+                      p.subjects.some((s) => s.id === subjectId) ||
+                      proposals.some((x) => x.subjectId === subjectId)),
+                ),
+              };
               if (
                 !rosterKind ||
                 observed.service !== "story-planner" ||

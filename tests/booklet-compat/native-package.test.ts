@@ -3983,10 +3983,23 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   // madeFromOlder revision) added the lock exception and context.reviseNext, about 90:
   // the cap moved to 21,700. #271 (2026-12-22) added the unaccepted list, cut excerpts and the
   // latest answer, and removed sentences other rules repeat: 21,700 characters, same cap.
-  // G21 (2026-12-20, merged after #271: the Manager proposes a typed change as a change part,
-  // which the app prices) added the part, its answer shape and the propose-instead-of-revise
-  // rule, 573 more: 22,273 characters, and the cap moved to 22,273.
-  assert.ok(prompt.length <= 22273, prompt.length + " characters");
+  // Used-up corrections (#251, decision 3, 2026-12-27) ask the creator to keep or change the
+  // item instead of pausing the book, about 1,350: the cap moved to 23,100.
+  assert.match(
+    prompt,
+    /Used-up corrections are the creator's choice, not a pause/,
+  );
+  assert.match(prompt, /unsafe for a child never offer "keep"/);
+  assert.doesNotMatch(prompt, /exhausted corrections/);
+  // G21 (2026-12-20, merged after the used-up corrections: the Manager proposes a typed change
+  // as a change part, which the app prices) added the part, its answer shape and the
+  // propose-instead-of-revise rule: 23,622 characters, and the cap moved to 23,622.
+  assert.ok(
+    prompt.includes(
+      "Words typed there ask for a change: propose it as a change part.",
+    ),
+  );
+  assert.ok(prompt.length <= 23622, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {

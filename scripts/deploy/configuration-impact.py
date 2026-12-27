@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from release_settings import host_configuration
+from asset_rule import unique_object
 
 
 def changed_names(before, after, prefix=''):
@@ -36,7 +37,7 @@ def main():
         raise ValueError('Expected commit identities')
     reports=[]
     for target in ('staging','production'):
-        configs = [json.loads(subprocess.check_output(['git', 'show', sha + ':deploy/environments/'+target+'.json']))
+        configs = [json.loads(subprocess.check_output(['git', 'show', sha + ':deploy/environments/'+target+'.json']), object_pairs_hook=unique_object)
                    for sha in (base, head)]
         reports.append(target+': '+report(*configs))
     control=subprocess.check_output(['git','diff','--name-only',base,head,'--','scripts/deploy','deploy/compose.yml','deploy/nginx.conf','deploy/contract.json']).decode().splitlines()

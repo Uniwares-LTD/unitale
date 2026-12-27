@@ -65,7 +65,8 @@ booklets) and its stop count is under `runs.stoppedStepRetries`. The JSON exampl
 these fields and the complete diagram includes them; see [stopped steps](../../runs.md#stopped-steps).
 
 K8 (2026-12-20) adds one optional field to the booklet Run's `aiJobs` row, written in the
-Run's settlement transaction when its outcome is `step_budget`:
+Run's settlement transaction when its outcome is `step_budget` or its workflow crashed
+without an outcome (#251):
 `autoContinue {state: "due" | "started" | "declined", at, tries?, reason?}`. `at` is when the
 Run ended, then when the mark was closed; `tries` counts attempts that could not start yet;
 `reason` names why the server declined (no content). A partial index on `autoContinue.at`
@@ -87,7 +88,8 @@ in the snapshot's currency) and `readAt`. A dispatch adds its call to `textCalls
 `bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
 without moving `version`: all of them if `version` is unchanged, otherwise all but the
 call counts. A running production without `usage` is
-aggregated as before until that first read fills it. The dispatch check uses the exact
+aggregated as before until that first read fills it; Continue removes it, so a new Run
+starts from the records. The dispatch check uses the exact
 text and image call counts and the stored cost, step and elapsed totals, which can lag by
 the calls whose records arrive after the last read, so a cost limit may be passed by that
 booklet's calls in flight (D21). The context an exchange returns still reads its work
@@ -119,9 +121,16 @@ that led to it (at most 4,000 characters). A new question overwrites it.
 `checkpoint.answered` keeps the last 6 plain answers, up to 6 pinned change-starting
 answers and every answer given after the oldest of those, 18 and 14 KiB in all with the oldest dropped first (never the newest 6) (`{requestId, prompt, choices, labels?, text, id?, turnHash?, shownHash?, change?}`:
 the chosen options' words, the question's own ID, `change: true` for answers that started a
-creator change with text cut to 500 characters instead of 200, and the turn and shown-work
+creator change with text cut to 500 characters instead of 200 (for a confirmed proposal,
+its `asked` words), and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the
 opaque checkpoint JSON, so no schema changes.
+`checkpoint.humanInteraction.keepOffer` (`{artifactId, revisionId}`) is the one version a
+`corrections` question shows with a `keep` option. When the creator chooses `keep` and types
+nothing, `checkpoint.kept` holds that version with up to 6 confirmed findings from its complete
+reviews, whole-book ones included (12 KiB in all, oldest choice dropped first); asking about that version again ends it. Reviews receive it as the app-only `constraints.creatorKeeps` while the
+version is current. It accepts nothing: acceptance still needs a passing review, and the
+reviewer never excuses content unsafe for a child.
 
 V2 content preserves exact manuscript text and useful JSON creative fields. It adds
 native image-spec/book-layout/page-spec variants and source contentHash identities;
@@ -221,8 +230,14 @@ This is local service verification, not provider execution.
 
 Planner cast/location roster proposals are deltas for their respective subject kinds.
 The revision writer preserves the other kind's current IDs and records the preceding
-roster revision as a source when merging. Unregistered or wrong-kind subjects and a
-stale explicitly selected roster source fail. The raw child delta remains unchanged in
+roster revision as a source when merging. Subjects of the other kind in a delta are
+ignored; unregistered subjects and a stale explicitly selected roster source fail. When a
+cast or locations is made again after a story change, a roster or description it leaves
+out keeps its content in a new revision made from the current sources, and the app indexes
+a new subject it names (#251). A subject an earlier change took off the roster does not
+rejoin only because it is described again, and the writer is not given it until a roster
+lists it again. A change asked only of some of the rostered subjects never keeps one of
+them as it was: in a cast made afresh, `constraints.mustDescribe` names them. The raw child delta remains unchanged in
 work retention; the saved revision/hash describe the combined roster. Initial roster
 work may publish its observed descriptions after their stable subjects are indexed.
 These are guarded writes using existing fields; the JSON example and both diagrams
@@ -240,7 +255,8 @@ records that dispatching parent. Previously dispatched work remains non-replayab
 Dispatch usage/lock checks and trusted native outcome retention are locally verified
 in 09; hidden provider SDK attempts and incomplete costs remain accepted unknowns.
 Observed Manager reasoning rows keep `category: "paidLlm"` but count as Manager turns:
-`execution.maxTextCalls` bounds specialist text calls only, and the optional
+`execution.maxTextCalls`, plus what each confirmed change added (`changeAllowances`), bounds
+specialist text calls only, and the optional
 `execution.maxManagerTurns` in the package and production snapshot bounds Manager turns
 (200 when unset, so packages and snapshots frozen before it keep their hashes; #64).
 No stored row changes. The JSON example and both diagrams include this optional field.
@@ -284,7 +300,10 @@ Correction roots bind task, target
 and funding identity. Counts derive from distinct dispatched corrective actions;
 technical retries reuse an action key. No separate correction-budget collection.
 Dispatch requires correction metadata for a changed request on an already attempted
-creative task/target in the same funding scope; when that attempt succeeded and every
+creative task/target in the same funding scope. Work that failed is the exception once
+the creator has answered something else: the retry is then a first attempt, because a
+failed result has no finding to correct. An item that failed beside a made one is another:
+while it has no version, it is sent again by itself as a first attempt, within the retry allowance. When that attempt succeeded and every
 target artifact's accepted revision is its current one, the refusal says the work is
 done and to go on (while the checkpoint records a creator's change, to carry it into the
 later work it touches or show it to the creator). Counts are per target, across target
@@ -474,7 +493,22 @@ no generation calls.
 ### Document boundaries
 
 - **Booklet** owns identity, owner, current-production pointer and nested deletion/
-  recovery metadata. Paid productions remain separate documents.
+  recovery metadata. Paid productions remain separate documents. The owner's delete
+  (#325, `deletion.ts`) sets `deletion.deletedAt` and `deletion.recoverUntil` (exactly 30
+  days later) in the account's wallet transaction, so it cannot overlap a paid start. It
+  covers every version, erases nothing, and is refused while any version has a Run that is
+  not settled (one waiting for the owner's answer included) or a paid step without its
+  Run, unless that step's order has expired. Restoring sets both back to null. An
+  hour after the 30 days the worker erases the book (`erasure.ts`, every ten minutes): its
+  stored pictures and display copies, every record of its versions, its Runs' inputs,
+  results, events, answers and pictures, then the versions and the book. A book with a Run
+  that is not settled waits. Credits, orders, usage, the emptied Run rows and the raw
+  execution evidence stay; the evidence goes on its own date, except that of a paid call
+  with an unknown outcome, which stays held (no tool releases it yet). A picture the
+  owner saved to a page of their own stays with that page. Copies at Dify and
+  the AI providers, and backups, are not reached. The server refuses a deleted book's pictures, but a browser that
+  already loaded one may show its private cached copy for up to a year. No field changed,
+  so the JSON example and both diagrams are unaffected.
 - **Production** embeds the brief, frozen creative configuration, stage locks,
   mutation lease and bounded `subjects[]`. Each subject contains `id`, `kind`,
   `label`, optional page role and `artifacts[]`. Each artifact entry contains its
@@ -640,7 +674,7 @@ new mutations; committed idempotent retries remain readable with authorization.
 | D07/D08 | Implemented exact human approvals, explicit reuse acceptance, generation locks and bounded repair admission; workflow scheduling remains T20 |
 | D09     | Implemented owned order association and frozen creative snapshot; no Unibase changes                                                         |
 | D10     | Implemented original-byte verification, durable retention/attachment and approved source routing                                             |
-| D11     | Implemented owner scope and rejection of deleted books; delete/recovery/cleanup services remain later work                                   |
+| D11     | Implemented owner scope, rejection of deleted books, owner delete with 30-day recovery, and erasing after it (#325)                          |
 | D12     | Implemented manifest checks and evidence-bound completion; MCP exposure remains T17                                                          |
 
 Same-production dependencies are the default. A new paid production can reference its declared source production only after a persisted exact-revision human reuse approval. Reused content is copied into an empty matching responsibility with the same stable subject identity; the source remains immutable. V1 aggregate character
@@ -704,7 +738,8 @@ revisions or the selected manifest. MCP and automatic recovery wiring remain
 subsequent work; no orchestrator is activated here.
 
 The admission slice itself changed no document field, relationship, index or migration;
-the change scope below (2026-12-21) adds one optional field.
+the change scope below (2026-12-21) and the change's call allowance (2026-12-25) each add one
+optional field.
 
 Production's nullable `revisionChargeId` retains the originating revision charge
 across continuation workflows: it is the funding identity of the work that follows. It
@@ -722,7 +757,26 @@ under its package, and a book whose creator asked for no more questions is not h
 a checkpoint. A question that shows none of it (a clarification) leaves the scope open. After assembly, a change replaces the list and
 it is never ended early. A missing list reads as `[revisionChargeId]`, so an older
 production keeps its scope until its change is shown again. No migration or index; a
-release before this field cannot read a production that carries it. Text and image writes resolve non-revoked allocations through
+release before this field cannot read a production that carries it.
+
+A confirmed change also brings its own text and image calls (#309, owner decision
+2026-12-25): **8 text and 2 image calls for each redone item**, both numbers in
+`changeAllowancePerItem` (`change-allowance.ts`). Revision admission counts the items in its
+own transaction from the book's saved work, never from the Manager or the page: the story, the
+style, each style sample, each character or place and each page count once, for the change's own
+work and everything made from it, without locked stages; on a finished book, only the pages the
+change names. Work not yet saved counts nothing. It appends
+`{chargeId, items, textCalls, imageCalls}` to the optional v2 `changeAllowances`, so an entry
+keeps the numbers it was given, and a repeated start adds none. Every check of
+`execution.maxTextCalls` and `execution.maxImageCalls` reads them through `callLimits`, which adds
+these entries to the frozen snapshot; the snapshot itself never changes. Calls are counted over
+the book's whole life, so an entry stays after its change ends or is refunded, and a change that
+needs more than its own calls uses what the book has left. The spending ceiling, workflow steps,
+elapsed time and Manager turns are not raised. A production without the list has only its
+package's limits, as before. No migration or index; a release before this field cannot read a
+production that carries it.
+
+Text and image writes resolve non-revoked allocations through
 this identity while still requiring the current active Run. Continuing does not
 create allocations or charges and cannot reset an image allocation's repair budget.
 
