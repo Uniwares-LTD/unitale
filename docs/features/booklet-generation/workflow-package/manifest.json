@@ -36,8 +36,8 @@
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "dfba6486f08ef75ae03df12638fe56fa0fb5ac20e1fcd4d37fccb12eaecc3489",
-      "bytes": 32286,
+      "sha256": "fc4b6a561cf1be5d324237bb809cc2b1e330326475fc09c8c3406ee68243cbc4",
+      "bytes": 33155,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -60,8 +60,8 @@
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "ddda851b9c6f5ae999373ac3e58f731b7ffb7e4889e256d82d0ccf80712fcf15",
-      "bytes": 43815,
+      "sha256": "26ff2735c630928289e622274acc3ad8d00213c15092b22c50c9e1fa773ced8f",
+      "bytes": 44478,
       "publicationId": null,
       "workflowToolId": null
     },
