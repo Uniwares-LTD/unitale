@@ -4157,6 +4157,28 @@ test("a cast made again keeps what it left out, and only then (#251)", () => {
     keep(work(), [{ kind: "description", subjectId: "sami" }], "book", roster),
     { kind: "roster", subjectIds: ["nour", "sami"] },
   );
+  // One taken out by an earlier change does not rejoin by being described again; one whose
+  // first description is not accepted yet does (review of #393).
+  const withSami = (acceptedRevisionId: string | null) =>
+    keptContent(
+      work(),
+      [{ kind: "description", subjectId: "sami" }],
+      { subjectId: "book", kind: "roster" },
+      roster,
+      subjects.map((s) =>
+        s.id === "sami"
+          ? { ...s, artifacts: [{ kind: "description", acceptedRevisionId }] }
+          : s,
+      ),
+    );
+  assert.deepEqual(withSami("rev-sami"), {
+    kind: "roster",
+    subjectIds: ["nour"],
+  });
+  assert.deepEqual(withSami(null), {
+    kind: "roster",
+    subjectIds: ["nour", "sami"],
+  });
   // A roster the planner did send is never replaced.
   assert.equal(
     keep(work(), [{ kind: "roster", subjectId: "book" }], "book", roster),
@@ -4176,6 +4198,15 @@ test("a cast made again keeps what it left out, and only then (#251)", () => {
     ),
     null,
   );
+  // Nor when it was merged into a cast made afresh for the whole book (review of #393).
+  const merged = work({
+    requestPayload: {
+      items: [{ itemId: "all", targetIds: ["book", "nour", "sami"] }],
+      constraints: { mustDescribe: ["nour"] },
+    },
+  });
+  assert.equal(keep(merged, []), null);
+  assert.deepEqual(keep(merged, [], "sami"), description);
   // One item asked a question: its character is not kept, its sibling is.
   const partial = work({
     status: "partial",
@@ -4246,7 +4277,89 @@ test("a cast refused for a new name is made afresh next, a correction never (#25
       { ...store(), escaped: async () => escaped },
     );
   assert.equal((await send(false)).intent, "revise");
-  assert.equal((await send(true)).intent, "create");
+  const whole = await send(true, { constraints: { mustDescribe: ["nour"] } });
+  assert.equal(whole.intent, "create");
+  // Asked of the whole book, nothing is named by itself, whatever the Manager sent.
+  assert.equal(whole.constraints.mustDescribe, undefined);
+  assert.equal(whole.items[0].feedback, "Add a dog.");
+  // A change asked only of some characters still says so (review of #393).
+  const sami = {
+    id: "sami",
+    kind: "character",
+    artifacts: [artifact("sami-description", "description")],
+  };
+  const ask = (names: string[], listed?: string[]) => {
+    if (listed)
+      rows.push(
+        revision("rev-roster", "book-roster", "book", {
+          kind: "roster",
+          subjectIds: listed,
+        }),
+      );
+    return fillAction(
+      "service",
+      {
+        service: "story-planner",
+        callId: "again",
+        operation: "cast",
+        intent: "revise",
+        items: names.map((targetId) => ({
+          targetId,
+          baseline: "rev-description",
+          feedback: targetId + " in red.",
+        })),
+      },
+      {
+        ...store(),
+        escaped: async () => true,
+        production: {
+          ...production,
+          subjects: [
+            ...production.subjects.map((s) =>
+              s.id === "book" && listed
+                ? {
+                    ...s,
+                    artifacts: s.artifacts.map((a) =>
+                      a.kind === "roster"
+                        ? { ...a, currentRevisionId: "rev-roster" }
+                        : a,
+                    ),
+                  }
+                : s,
+            ),
+            sami,
+          ],
+        },
+      },
+    ).finally(() => {
+      if (listed) rows.pop();
+    });
+  };
+  const one = await ask(["nour"]);
+  assert.equal(one.intent, "create");
+  assert.deepEqual(one.constraints.mustDescribe, ["nour"]);
+  assert.equal(one.items[0].feedback, "nour in red.");
+  assert.deepEqual(
+    (await ask(["nour"], ["nour", "sami"])).constraints.mustDescribe,
+    ["nour"],
+  );
+  // Every character on the roster, or the book beside one, is a story change: it may
+  // leave one of them as it is. One no longer on the roster does not count.
+  const every = await ask(["nour", "sami"]);
+  assert.equal(every.items.length, 1);
+  assert.equal(every.constraints.mustDescribe, undefined);
+  assert.equal(
+    every.items[0].feedback,
+    "nour: nour in red. sami: sami in red.",
+  );
+  assert.equal(
+    (await ask(["nour"], ["nour"])).constraints.mustDescribe,
+    undefined,
+  );
+  assert.equal(
+    (await ask(["book", "nour"])).constraints.mustDescribe,
+    undefined,
+  );
   reviews.push({
     reviewed: [
       { artifactId: "char-nour-description", revisionId: "rev-description" },

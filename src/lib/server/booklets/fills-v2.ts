@@ -635,8 +635,47 @@ class Filler {
             ...items.flatMap((item) => item.targetIds ?? [item.targetId]),
           ]),
         ].filter((id) => typeof id === "string");
+        const namedBy = (item: Obj): string[] =>
+          (item.targetIds ?? [item.targetId]).filter(
+            (id: unknown) => typeof id === "string",
+          );
+        const isBook = (id: string) => this.subjects.get(id)?.kind === "book";
+        // A change asked only of some subjects would now look like the whole book's, and
+        // leaving one out would keep its old description (review of #393). One that names
+        // the book, or every subject on the roster, is a story change, which may leave a
+        // subject as it is.
+        const kind = args.operation === "cast" ? "character" : "location";
+        const known = [...this.subjects.values()].filter(
+          (s) => s.kind === kind,
+        );
+        const asked = items.flatMap(namedBy);
+        const rosterId = [...this.artifacts.values()].find(
+          (a) => a.artifact.kind === "roster",
+        )?.artifact.currentRevisionId;
+        await this.load([rosterId]);
+        const roster = rosterId && this.read.get(rosterId)?.content;
+        if (
+          asked.length &&
+          !asked.some(isBook) &&
+          known.some(
+            (s) =>
+              !asked.includes(s.id) &&
+              (!roster || roster.subjectIds.includes(s.id)),
+          )
+        )
+          args.constraints.mustDescribe = [...new Set(asked)];
+        // Several items' feedback says which subject each part is about.
         const feedback = [
-          ...new Set(items.map((item) => item.feedback).filter(Boolean)),
+          ...new Set(
+            items
+              .filter((item) => item.feedback)
+              .map((item) => {
+                const ids = namedBy(item);
+                return items.length > 1 && ids.length && !ids.some(isBook)
+                  ? `${ids.join(", ")}: ${item.feedback}`
+                  : item.feedback;
+              }),
+          ),
         ].join(" ");
         args.items = [
           {
@@ -646,10 +685,6 @@ class Filler {
           },
         ];
         // A full cast takes no new one: the newcomer replaces one under its ID.
-        const kind = args.operation === "cast" ? "character" : "location";
-        const known = [...this.subjects.values()].filter(
-          (s) => s.kind === kind,
-        );
         if (
           known.length >=
           this.store.production.creativeConfigSnapshot[
@@ -698,6 +733,7 @@ class Filler {
     // Only the app says what the creator answered: a changed answer lets failed work be
     // tried again (failedBeforeAnswers), so the Manager's own version is dropped.
     delete args.constraints.creatorAnswers;
+    delete args.constraints.mustDescribe;
     const service = String(args.service);
     const operation = String(args.operation ?? "");
     const table = (bookletOperationsV2 as Obj)[service] as Obj | undefined;

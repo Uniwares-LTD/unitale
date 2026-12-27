@@ -404,14 +404,19 @@ export function failedBeforeAnswers(
  * never be saved, and the book paused (#251, staging 2026-12-26, run d861a86d). So a part
  * left out keeps its content, now made from the current story, and is reviewed like the rest.
  * Null when there is nothing to keep, or when the work was asked for that subject by itself:
- * a change to one character may not be dropped silently.
+ * a change to one character may not be dropped silently, also when it is sent as a cast made
+ * afresh (`constraints.mustDescribe`).
  */
 export function keptContent(
   work: { operation: string; status: string; requestPayload?: unknown },
   proposals: { kind?: string; subjectId?: string }[],
   target: { subjectId: string; kind: string },
   current: unknown,
-  subjects: { id: string; kind: string }[],
+  subjects: {
+    id: string;
+    kind: string;
+    artifacts?: { kind: string; acceptedRevisionId?: string | null }[];
+  }[],
 ) {
   const kind = { cast: "character", locations: "location" }[work.operation];
   const request = z
@@ -422,6 +427,9 @@ export function keptContent(
           targetIds: z.array(z.string()).optional(),
         }),
       ),
+      constraints: z
+        .object({ mustDescribe: z.array(z.string()).optional() })
+        .optional(),
     })
     .safeParse(work.requestPayload);
   const content = z
@@ -443,10 +451,20 @@ export function keptContent(
   if (content.data.kind === "roster") {
     if (proposals.some((p) => p.kind === "roster")) return null;
     // Only this call's kind, as a planner's roster is: saving keeps the other kind. A
-    // subject described for the first time joins the list.
+    // subject described for the first time joins the list. One with an accepted description
+    // that is not listed was taken out by an earlier change: describing it again, as every
+    // described subject is, does not bring it back (review of #393).
+    const described = (id: string) =>
+      subjects.some(
+        (s) =>
+          s.id === id &&
+          s.artifacts?.some(
+            (a) => a.kind === "description" && a.acceptedRevisionId,
+          ),
+      );
     const listed = [
       ...content.data.subjectIds,
-      ...proposals.map((p) => p.subjectId ?? ""),
+      ...proposals.map((p) => p.subjectId ?? "").filter((id) => !described(id)),
     ].filter((id) => is(id, kind));
     return { kind: "roster" as const, subjectIds: [...new Set(listed)] };
   }
@@ -459,6 +477,7 @@ export function keptContent(
   if (
     !is(target.subjectId, kind) ||
     !wholeBook ||
+    request.data.constraints?.mustDescribe?.includes(target.subjectId) ||
     askedForInputAbout(work, [target.subjectId], { orFailed: true })
   )
     return null;
