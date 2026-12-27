@@ -550,9 +550,10 @@ into hidden SDK/nested-provider charges. Missing ledger rows are not evidence of
 work. This is a usage safeguard, not a provider spending reservation or guarantee.
 `usage.execution` reports distinct observed native steps and `reportedElapsedMs`.
 Steps combine activity events with the durable accounting ledger, so activity cleanup
-does not reset known executions. Per Run, elapsed time uses the larger of a reported
-whole-execution duration and the longest observed node; nested/container durations
-are never summed. Runs accumulate across continuation. Missing duration remains null,
+does not reset known executions. Per Run, elapsed time is the execution's own reported
+duration, or the longest observed node until that is reported; nested/container durations
+are never summed. A loop's duration includes the time the book waited for the creator, so
+it never replaces the execution's. Runs accumulate across continuation. Missing duration remains null,
 and `complete:false` labels the current lower bound. These asynchronous reports can
 block the next paid dispatch; they are not a hard provider cancellation deadline.
 Context returns at most 16 source/work and 8 assessment summaries, with an 8 KiB budget

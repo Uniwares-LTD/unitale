@@ -263,7 +263,9 @@ function indexOf(production: Obj) {
  * 17 of 62 decisions). The app names them after their subject and kind. Only for a subject
  * that exists (a new character's or place's IDs come from its proposal) and only when the
  * Manager registered no targets; an artifact an earlier action of the decision indexes is
- * listed. `origin` is the position in the Manager's decision, null for the app's index.
+ * listed. A whole-book review reads the page list, so a book without a saved one gets it
+ * indexed and saved first (#271: six new books on staging lost a turn to that refusal).
+ * `origin` is the position in the Manager's decision, null for the app's actions.
  */
 export function withAppIndexes(
   subjects: Obj[],
@@ -331,6 +333,47 @@ export function withAppIndexes(
       if (missing.length)
         out.push({
           item: { action: "index", subjects: [], artifacts: missing },
+          origin: null,
+        });
+    }
+    const book = subjects.find((s) => s?.kind === "book");
+    if (
+      item?.action === "service" &&
+      item.service === "quality-reviewer" &&
+      item.operation === "whole_book" &&
+      book
+    ) {
+      const kind = "book-manifest";
+      const own = (Array.isArray(book.artifacts) ? book.artifacts : []).find(
+        (a: Obj) => a.kind === kind,
+      );
+      const before = out.map((entry) => entry.item).filter(isObj);
+      const indexed = before
+        .flatMap((i) =>
+          i.action === "index" && Array.isArray(i.artifacts) ? i.artifacts : [],
+        )
+        .find((a) => isObj(a) && a.subjectId === book.id && a.kind === kind);
+      const artifactId = own?.id ?? indexed?.artifactId ?? kind;
+      const saved =
+        own?.currentRevisionId ||
+        before.some(
+          (i) => i.action === "save_revision" && i.artifactId === artifactId,
+        );
+      if (!saved && !own && !indexed && !ids.has(artifactId)) {
+        listed.add(book.id + "\u0000" + kind);
+        ids.add(artifactId);
+        out.push({
+          item: {
+            action: "index",
+            subjects: [],
+            artifacts: [{ subjectId: book.id, artifactId, kind }],
+          },
+          origin: null,
+        });
+      }
+      if (!saved)
+        out.push({
+          item: { action: "save_revision", artifactId, content: { kind } },
           origin: null,
         });
     }
@@ -434,16 +477,42 @@ export function lockedManuscript(
   return null;
 }
 
+export type KeptVersion = {
+  artifactId: string;
+  revisionId: string;
+  /** The confirmed findings the creator kept it with. */
+  findings: { criterion: string; observed: string }[];
+};
+
+/**
+ * The versions the creator chose to keep once their corrections were used up, while each
+ * is still current (#251, decision 3). A newer version ends its predecessor's choice.
+ */
+export function creatorKeeps(production: Obj): KeptVersion[] {
+  const kept = production.checkpoint?.kept;
+  if (!Array.isArray(kept)) return [];
+  const current = new Map(
+    (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+      .map((a: Obj) => [a?.id, a?.currentRevisionId]),
+  );
+  return kept.filter(
+    (k) => isObj(k) && current.get(k.artifactId) === k.revisionId,
+  ) as KeptVersion[];
+}
+
 /**
  * Facts the reviewer judges against: `creatorFacts` plus `lockedText` when the story
- * stage is locked over an accepted current manuscript (#251, Book C). Creative
- * specialists keep `creatorFacts` alone.
+ * stage is locked over an accepted current manuscript (#251, Book C) and `creatorKeeps`
+ * for the versions the creator kept. Creative specialists keep `creatorFacts` alone.
  */
 export function reviewFacts(production: Obj): Obj {
   const locked = lockedManuscript(production);
+  const kept = creatorKeeps(production);
   return {
     ...creatorFacts(production),
     ...(locked ? { lockedText: locked } : {}),
+    ...(kept.length ? { creatorKeeps: kept } : {}),
   };
 }
 
@@ -611,6 +680,7 @@ class Filler {
     if (review) {
       await this.review(args, registration);
       delete args.constraints.lockedText;
+      delete args.constraints.creatorKeeps;
       Object.assign(args.constraints, reviewFacts(this.store.production));
     } else {
       await this.creative(args, registration);
@@ -1169,16 +1239,25 @@ class Filler {
               : null;
         if (typeof artId === "string" && descIds.has(artId)) cited.splice(i, 1);
       }
-      await this.load(
-        castSubjects
-          .map(
-            (s) =>
-              (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
-                ?.currentRevisionId,
-          )
-          .filter((id): id is string => typeof id === "string"),
-      );
-      const existing = castSubjects.map((subject) => {
+      const rosterId = bookArtifact("roster")?.currentRevisionId;
+      await this.load([
+        rosterId,
+        ...castSubjects.map(
+          (s) =>
+            (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
+              ?.currentRevisionId,
+        ),
+      ]);
+      const roster = rosterId && this.read.get(rosterId)?.content;
+      // One with an accepted description that the roster leaves out was taken out by an
+      // earlier change: the writer names all it is given, so it would come back (#251).
+      const removed = (s: Obj) =>
+        roster?.subjectIds?.includes(s.id) === false &&
+        (s.artifacts ?? []).some(
+          (a: Obj) => a.kind === "description" && a.acceptedRevisionId,
+        );
+      const inBook = castSubjects.filter((s) => !removed(s));
+      const existing = inBook.map((subject) => {
         const desc = (subject.artifacts ?? []).find(
           (a: Obj) => a.kind === "description",
         );
