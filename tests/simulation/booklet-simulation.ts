@@ -105,11 +105,12 @@ export type Faults = {
     operation: string;
     request: any;
   }) => string | undefined;
-  /** Replaces the rule-following decision when it returns one. */
+  /** Replaces the rule-following decision when it returns one; `rules` makes that one. */
   decide?: (
     context: any,
     reply: any,
     turn: number,
+    rules: () => { actions: any[] },
   ) => object[] | undefined | Promise<object[] | undefined>;
 };
 export type Creator = (question: {
@@ -496,19 +497,21 @@ export async function startSimulation(t: TestContext) {
             user.slice("Context:\n".length, user.indexOf(replyMark)),
           );
           const reply = user.slice(user.indexOf(replyMark) + replyMark.length);
+          const rules = () =>
+            followRules(
+              context,
+              plan,
+              () => "call-" + ++calls,
+              reply && JSON.parse(reply),
+            );
           try {
             const chosen =
               (await faults.decide?.(
                 context,
                 reply && JSON.parse(reply),
                 decisions.length,
-              )) ??
-              followRules(
-                context,
-                plan,
-                () => "call-" + ++calls,
-                reply && JSON.parse(reply),
-              );
+                rules,
+              )) ?? rules();
             const { actions, reason } = Array.isArray(chosen)
               ? { actions: chosen as any[], reason: "Injected decision." }
               : chosen;
@@ -969,6 +972,15 @@ function create(request: any, item: any, plan: Plan): any[] {
   throw new Error(`No simulated ${operation} (${intent})`);
 }
 
+/** Used-up corrections: the prompt says pause, or, from #251 decision 3, ask. */
+const asksAboutCorrections = readFileSync(
+  new URL(
+    "../../docs/features/booklet-generation/workflow-package/manager/workflow.yaml",
+    import.meta.url,
+  ),
+  "utf8",
+).includes("Used-up corrections are the creator's choice");
+
 /**
  * The package's prompt as rules, from the context alone. Each rule quotes what it follows.
  * It never reads the database, so what the app does not show it does not know.
@@ -1231,9 +1243,54 @@ export function followRules(
           w.correctionRootId === c.rootId && w.targetIds?.includes(target.id),
       ),
     );
-    // "When ... exhausted corrections ... remain, pause."
-    if (chain && chain.used >= chain.limit)
-      return pause("The corrections are used up: " + target.id);
+    if (chain && chain.used >= chain.limit) {
+      // "When ... exhausted corrections ... remain, pause."
+      if (!asksAboutCorrections)
+        return pause("The corrections are used up: " + target.id);
+      // "After "keep" ... repeat the review that found it", with a new attempt.
+      // The context that carries the answer does not list it as kept yet.
+      if (
+        context.checkpoint.kept?.includes(target.id) ||
+        reply?.choices?.includes("keep")
+      )
+        return act("Review the version the creator keeps.", {
+          ...service(
+            "quality-reviewer",
+            reviewOf(target.kind),
+            [{ input: { targetIds: [target.id] } }],
+            [],
+          ),
+          constraints: { attempt: 2 },
+          final: false,
+        });
+      return act("Ask about what could not be corrected.", {
+        action: "request_human",
+        question: "This could not be corrected.",
+        targets: [target.id],
+        turn: {
+          version: 1,
+          parts: [
+            {
+              type: "overview",
+              target: target.id,
+              title: "Still wrong",
+              facts: [{ label: "Problem", value: findings[0].observed }],
+            },
+            {
+              type: "question",
+              id: "corrections",
+              kind: "single",
+              prompt: "This could not be corrected.",
+              options: [
+                { id: "keep", label: "Keep this version" },
+                { id: "change", label: "Change it" },
+              ],
+              freeText: true,
+            },
+          ],
+        },
+      });
+    }
     if (!usable(target.kind)) return pause("The limit is reached.");
     return act(
       "Correct the confirmed findings.",

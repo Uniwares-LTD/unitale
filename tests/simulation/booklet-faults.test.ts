@@ -206,6 +206,27 @@ test("booklet fault simulator", async (t) => {
       },
     );
 
+    await journey(
+      "a whole-book review sent before the page list costs no turn",
+      async () => {
+        let sent = false;
+        const b = await sim.newBook(plan, {
+          decide: (_context, _reply, _turn, rules) => {
+            const { actions } = rules();
+            const review = actions.find((a) => a.operation === "whole_book");
+            if (!review || sent) return actions;
+            sent = true;
+            return [review];
+          },
+        });
+        const run = await b.run();
+        assert.ok(sent, "The whole book was never reviewed");
+        assert.equal(run.end, "complete", reasons(run));
+        assert.deepEqual(run.refusals, []);
+      },
+      "#271: refused once, then the book finishes; seven times on staging",
+    );
+
     // The faults that still end a book. Each asks only that the creator can go on: the
     // book finishes, or a question says what is needed. A pause that Continue repeats is
     // neither.
@@ -236,10 +257,20 @@ test("booklet fault simulator", async (t) => {
       "corrections used up: the creator is asked, not left with a pause",
       async () => {
         const b = await sim.newBook(plan, {
-          review: ({ targets }) =>
-            targets.includes("friend-spec") ? wrong("friend-spec") : undefined,
+          // The reviewer lets a version pass that the creator chose to keep.
+          review: ({ targets, request }) =>
+            targets.includes("friend-spec") &&
+            !request.constraints?.creatorKeeps?.length
+              ? wrong("friend-spec")
+              : undefined,
         });
-        await canGoOn(b, /corrections are used up/);
+        const run = await b.run(() => ({ choices: ["keep"] }));
+        assert.equal(run.questions.length, 1, reasons(run));
+        assert.deepEqual(run.refusals, []);
+        // Three corrections and a review more can reach the Run's step limit, where the
+        // app starts the next Run by itself.
+        const last = /step limit/.test(run.view.text) ? await b.run() : run;
+        assert.equal(last.end, "complete", reasons(last));
       },
       "#251 decision 3: the Manager's prompt pauses here",
     );
