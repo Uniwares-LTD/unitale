@@ -164,7 +164,8 @@ export function managerView(context: Obj): Obj {
  * The book's language by name, near the end of what the Manager reads. Its prompt says
  * "in the booklet language", and only the brief's short tag, thousands of characters
  * earlier, said which: an English book was asked its first question in Spanish (staging
- * 2026-12-26, run 322fef2d).
+ * 2026-12-26, run 322fef2d). Its next question copied that one from the answers kept here,
+ * in Spanish again, so an earlier question's language is named as no example (run 69474e58).
  */
 function languageView(tag: unknown) {
   if (typeof tag !== "string" || !tag) return {};
@@ -175,7 +176,7 @@ function languageView(tag: unknown) {
     // Not a language tag this server knows: its own text still names it.
   }
   return {
-    bookletLanguage: `${name}. Write every question, label and reason for the creator in ${name}.`,
+    bookletLanguage: `${name}. Write every question, label and reason for the creator in ${name}, even when an earlier question shown here is in another language.`,
   };
 }
 

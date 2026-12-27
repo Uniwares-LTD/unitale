@@ -159,7 +159,7 @@ test("the book's language is named in words, after the facts (#251)", () => {
   const english = named("en");
   assert.equal(
     JSON.parse(english).bookletLanguage,
-    "English. Write every question, label and reason for the creator in English.",
+    "English. Write every question, label and reason for the creator in English, even when an earlier question shown here is in another language.",
   );
   // In a context under the cap, only what to do next follows it.
   const keys = Object.keys(JSON.parse(english));
@@ -171,7 +171,7 @@ test("the book's language is named in words, after the facts (#251)", () => {
   );
   assert.match(
     JSON.parse(named("ar")).bookletLanguage,
-    /^Arabic\. .* in Arabic\.$/,
+    /^Arabic\. .* in Arabic, even when /,
   );
   assert.match(JSON.parse(named("not a tag")).bookletLanguage, /^not a tag\./);
   assert.ok(!("bookletLanguage" in JSON.parse(named())));
