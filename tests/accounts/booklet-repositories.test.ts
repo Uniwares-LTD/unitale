@@ -1899,6 +1899,152 @@ test("booklet repositories preserve embedded identities and transactional bounda
                         ? /the style stage is locked/
                         : /the reference stage is locked/,
                     );
+                    if (kind === "character") {
+                      // The creator's change, already made and accepted, is answered as
+                      // done in a locked stage too (#251, staging 2026-12-27: a red
+                      // raincoat and a new dog's name were sent again after the lock, and
+                      // the book paused on "stage is locked" until it could not go on).
+                      const held = (await f.db
+                        .collection("bookletProductions")
+                        .findOne({ _id: p._id as never }))!;
+                      const madeAt = Date.now() - 60_000;
+                      const made = {
+                        ...prepare,
+                        _id: fingerprint([callId, "made"]),
+                        callId: callId + "-made",
+                        actionKey: fingerprint([callId, "made"]),
+                        status: "succeeded",
+                        createdAt: new Date(madeAt),
+                      };
+                      const picture = (createdAt: number, extra = {}) =>
+                        f.db.collection("bookletRevisions").replaceOne(
+                          { _id: "raincoat" as never },
+                          {
+                            ownerId: actor.uid,
+                            productionId: p._id,
+                            documentVersion: 2,
+                            ordinal: 9996,
+                            artifactId: targetId,
+                            subjectId,
+                            kind: "reference",
+                            sources: [],
+                            createdAt: new Date(createdAt),
+                            ...extra,
+                          },
+                          { upsert: true },
+                        );
+                      const setTarget = (current: string, accepted: string) =>
+                        f.db.collection("bookletProductions").updateOne(
+                          { _id: p._id as never },
+                          {
+                            $set: {
+                              checkpoint: {
+                                humanInteraction: {
+                                  change: {
+                                    category: "reference",
+                                    subjects: [subjectId],
+                                  },
+                                },
+                              },
+                              "subjects.$[].artifacts.$[a].currentRevisionId":
+                                current,
+                              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                                accepted,
+                            },
+                          },
+                          { arrayFilters: [{ "a.id": targetId }] },
+                        );
+                      const again = () =>
+                        repo.dispatchWork(p._id, {
+                          ...m(),
+                          callId: prepare.callId,
+                          requestHash: prepare.requestHash,
+                        });
+                      try {
+                        await f.db
+                          .collection("bookletWork")
+                          .insertOne(made as never);
+                        await setTarget("raincoat", "raincoat");
+                        await picture(madeAt + 30_000);
+                        await assert.rejects(
+                          again(),
+                          /Go on with the creator's change: reference-dispatch-character-made already made this and it is accepted\./,
+                        );
+                        // The accepted picture is older than the change's attempt, so the
+                        // change was not made: it is never reported as done.
+                        await picture(madeAt - 30_000);
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        // Nor is an older picture saved again unchanged.
+                        await picture(madeAt + 30_000, {
+                          revalidatedFrom: "older-picture",
+                        });
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        // Nor one the attempt never covered.
+                        await picture(madeAt + 30_000);
+                        const covers = (targetIds: string[]) =>
+                          f.db
+                            .collection("bookletWork")
+                            .updateOne(
+                              { _id: prepare._id as never },
+                              { $set: { targetIds } },
+                            );
+                        const other = subject.artifacts[0].id;
+                        await f.db.collection("bookletRevisions").insertOne({
+                          _id: "other-accepted" as never,
+                          ownerId: actor.uid,
+                          productionId: p._id,
+                          documentVersion: 2,
+                          ordinal: 9995,
+                          artifactId: other,
+                          subjectId,
+                          sources: [],
+                          createdAt: new Date(madeAt + 30_000),
+                        });
+                        await f.db.collection("bookletProductions").updateOne(
+                          { _id: p._id as never },
+                          {
+                            $set: {
+                              "subjects.$[].artifacts.$[a].currentRevisionId":
+                                "other-accepted",
+                              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                                "other-accepted",
+                            },
+                          },
+                          { arrayFilters: [{ "a.id": other }] },
+                        );
+                        await covers([targetId, other]);
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                        await covers([targetId]);
+                        // Nor is a picture still waiting to be accepted.
+                        await picture(madeAt + 30_000);
+                        await setTarget("raincoat", "older-picture");
+                        await assert.rejects(
+                          again(),
+                          /the reference stage is locked/,
+                        );
+                      } finally {
+                        await f.db
+                          .collection("bookletWork")
+                          .deleteOne({ _id: made._id as never });
+                        await f.db.collection("bookletRevisions").deleteMany({
+                          _id: {
+                            $in: ["raincoat", "other-accepted"] as never[],
+                          },
+                        });
+                        await f.db
+                          .collection("bookletProductions")
+                          .replaceOne({ _id: p._id as never }, held);
+                      }
+                    }
                   } finally {
                     await f.db
                       .collection("bookletWork")
@@ -5163,6 +5309,17 @@ test("booklet repositories preserve embedded identities and transactional bounda
           ),
           /every target/,
         );
+        const exhausted = {
+          ...initial,
+          callId: "fourth-correction",
+          runId: "yet-another-run",
+          actionKey: fingerprint("fourth"),
+          requestHash: fingerprint("fourth-request"),
+          correction,
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
+        );
         for (let n = 1; n <= 4; n++) {
           // Independent target repairs do not spend each other's allowance.
           const targetIds =
@@ -5213,17 +5370,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             Math.max(1, n - 1),
           );
         }
-        const exhausted = {
-          ...initial,
-          callId: "fourth-correction",
-          runId: "yet-another-run",
-          actionKey: fingerprint("fourth"),
-          requestHash: fingerprint("fourth-request"),
-          correction,
-        };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...exhausted }),
-        );
+        // Registered while the allowance lasted, it is refused at its dispatch.
         await assert.rejects(
           f.write((m) =>
             f.v2.dispatchWork("production-v2", {
@@ -5271,16 +5418,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
               findingIds: ["missing-text"],
             },
           };
-          await f.write((m) =>
-            f.v2.registerWork("production-v2", { ...m, ...subset }),
-          );
+          // Past the allowance it is refused before it is registered (#251).
           await assert.rejects(
             f.write((m) =>
-              f.v2.dispatchWork("production-v2", {
-                ...m,
-                callId: subset.callId,
-                requestHash: subset.requestHash,
-              }),
+              f.v2.registerWork("production-v2", { ...m, ...subset }),
             ),
             /correction allowance is exhausted/,
           );
@@ -5332,16 +5473,10 @@ test("booklet repositories preserve embedded identities and transactional bounda
           callId: "image-correction-2",
           actionKey: fingerprint("image-correction-2"),
         };
-        await f.write((m) =>
-          f.v2.registerWork("production-v2", { ...m, ...extraImage }),
-        );
+        // Past the allowance it is refused before it is registered (#251).
         await assert.rejects(
           f.write((m) =>
-            f.v2.dispatchWork("production-v2", {
-              ...m,
-              callId: extraImage.callId,
-              requestHash: extraImage.requestHash,
-            }),
+            f.v2.registerWork("production-v2", { ...m, ...extraImage }),
           ),
           /correction allowance is exhausted/,
         );

@@ -28,6 +28,11 @@ import {
   correctionRootOf,
 } from "../../src/lib/server/booklets/repository-v2";
 import { bookletLifecycleV2 } from "../../src/lib/server/booklets/lifecycle-v2";
+import {
+  bookletRunBoundsV2,
+  bookletUsageFromCountersV2,
+  bookletUsageTotalsV2,
+} from "../../src/lib/server/booklets/usage-v2";
 import { enqueueBookletRun } from "../../src/lib/server/booklets/runs";
 import {
   adminBookletList,
@@ -4613,6 +4618,59 @@ test("booklet application facade", async (t) => {
         await access("active");
         await lifecycle.continue(productionId, randomUUID());
         assert.equal("stopRequested" in (await raw())!, false);
+      },
+    );
+
+    await t.test(
+      "a book closed by its waiting time opens again on the first Continue (staging 2026-12-27)",
+      async () => {
+        const { db, catalog, app } = await fixture();
+        const { productionId, runId } = await app.start(start(catalog));
+        const lifecycle = bookletLifecycleV2(db, owner);
+        const read = () =>
+          bookletRepositoryV2(db, owner).getProduction(productionId);
+        await settle(db, runId, "failed");
+        const job = await db
+          .collection("aiJobs")
+          .findOne({ "run.logicalId": runId });
+        // The staging Run: a loop open for 18 hours of waiting around 105 seconds of work.
+        const records = [
+          { id: "loop", scope: "node", elapsedMs: 65_554_000 },
+          { id: "execution", scope: "execution", elapsedMs: 105_036 },
+        ].map((row) => ({
+          ...row,
+          _id: `waited-${productionId}-${row.id}` as never,
+          uid: owner.uid,
+          jobId: String(job!._id),
+          cost: null,
+        }));
+        await db.collection("aiUsage").insertMany(records);
+        // The total an earlier release saved, waiting included.
+        await db.collection("bookletProductions").updateOne(
+          { _id: productionId as never },
+          {
+            $set: {
+              usage: {
+                ...(await bookletUsageTotalsV2(db, await read())),
+                elapsedMs: 65_554_000,
+                readAt: new Date(),
+              },
+            },
+          },
+        );
+        assert.equal(
+          bookletUsageFromCountersV2(await read())!.execution.overLimit,
+          true,
+        );
+        await lifecycle.continue(productionId, randomUUID());
+        // Nothing saved: the new Run's first exchange counts from the records.
+        assert.equal(bookletUsageFromCountersV2(await read()), null);
+        const bounds = await bookletRunBoundsV2(db, await read());
+        assert.equal(bounds.reportedElapsedMs, 105_036);
+        assert.equal(bounds.overLimit, false);
+        await db
+          .collection("aiUsage")
+          .deleteMany({ _id: { $in: records.map((row) => row._id) } });
       },
     );
 

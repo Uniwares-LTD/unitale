@@ -132,6 +132,13 @@ export const bookletTurnSchema = z
         issue("Style option IDs must be unique.");
     }
   });
+/** The question asked once an item's corrections are used up (#251, decision 3): its id, and
+ * the options that keep the version it shows or change it. */
+export const correctionsQuestion = {
+  id: "corrections",
+  keep: "keep",
+  change: "change",
+};
 export type BookletTurn = z.infer<typeof bookletTurnSchema>;
 
 // Every exact revision a turn shows, with the media it shows for it. The server
@@ -205,6 +212,26 @@ export type ReplyProblem =
   | "choose-some"
   | "answer-each"
   | "too-long";
+
+/** Whether a reply asks to change what an open turn shows, rather than answer it: text typed
+ * instead of the offered choices, or as changes to an approval. A question with no choices
+ * is answered in text, and a note beside a choice is its note; words typed at a corrections
+ * question say what to change, unless its version is kept (#251). */
+export function typedChange(
+  interaction: BookletTurn["parts"][number] | null | undefined,
+  reply: BookletReply,
+) {
+  if (reply.kind === "changes") return true;
+  if (
+    reply.kind !== "answer" ||
+    !reply.text.trim() ||
+    interaction?.type !== "question"
+  )
+    return false;
+  return interaction.id === correctionsQuestion.id
+    ? !reply.choices.includes(correctionsQuestion.keep)
+    : !reply.choices.length && interaction.options.length > 0;
+}
 
 // A page-edit's text answers the first new turn of its revision Run that takes
 // free text. A turn that doesn't (a choice, style or approval) is skipped and

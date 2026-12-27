@@ -481,8 +481,9 @@ async function reportedBounds(
       current.summary = larger(current.summary, number(row.elapsedMs));
       continue;
     }
-    // Container/tool durations can include nested nodes. A node maximum is a
-    // known lower bound until a whole-execution duration becomes available.
+    // Container/tool durations can include nested nodes, and a loop's also the time
+    // the book waited for the creator. A node maximum stands in only until the
+    // execution's own duration, which leaves that waiting out, becomes available.
     current.nodes = larger(current.nodes, number(row.elapsedMs));
     const stages = stagesByJob.get(row._id.jobId) ?? new Set<string>();
     for (const id of row.ids) stages.add(JSON.stringify(id ?? null));
@@ -494,8 +495,7 @@ async function reportedBounds(
   for (const value of elapsedByJob.values())
     if (value.nodes !== null || value.summary !== null)
       reportedElapsedMs =
-        (reportedElapsedMs ?? 0) +
-        Math.max(value.nodes ?? 0, value.summary ?? 0);
+        (reportedElapsedMs ?? 0) + (value.summary ?? value.nodes ?? 0);
   return { steps, reportedElapsedMs };
 }
 
