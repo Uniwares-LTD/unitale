@@ -61,6 +61,13 @@ export function managerView(context: Obj): Obj {
         artifact.madeFromOlder.length
       )
         older.set(artifact.id, artifact.madeFromOlder);
+  // Newest first, so the rows before one are newer.
+  const reviews: Obj[] = Array.isArray(context.assessments)
+    ? context.assessments
+    : [];
+  const standing = reviews.filter(
+    (row, at) => !answered(row, reviews.slice(0, at)),
+  );
   const view: Obj = {
     productionId: context.productionId,
     version: context.version,
@@ -116,11 +123,9 @@ export function managerView(context: Obj): Obj {
     contentsOmitted: list(context.contentsOmitted),
     work: (Array.isArray(context.work) ? context.work : []).map(workView),
     workOmitted: count(context.workOmitted),
-    assessments: (Array.isArray(context.assessments)
-      ? context.assessments
-      : []
-    ).map((row: Obj) => assessmentView(row, current)),
-    assessmentsOmitted: count(context.assessmentsOmitted),
+    assessments: standing.map((row) => assessmentView(row, current)),
+    assessmentsOmitted:
+      count(context.assessmentsOmitted) + reviews.length - standing.length,
     corrections: strip(context.corrections ?? []),
     correctionsOmitted: count(context.correctionsOmitted),
     acceptanceReview: strip(context.acceptanceReview ?? null),
@@ -267,6 +272,32 @@ function workView(row: Obj) {
       complete: row.preflight.complete,
     };
   return view;
+}
+
+/**
+ * Whether a newer complete pass of the same words answered this review. Its findings no
+ * longer stand: the pass is what lets the revision be accepted. Left in the list, the
+ * Manager tried to rewrite the locked story over one and paused (#251, run ba77ae4b).
+ * Text and plans only: a picture has two checks of one version, and a pass of one says
+ * nothing about the other.
+ */
+function answered(row: Obj, newer: Obj[]): boolean {
+  const targets = row.coverage?.targetIds;
+  return (
+    ["text", "specification"].includes(row.mode) &&
+    row.disposition !== "pass" &&
+    typeof row.targetHash === "string" &&
+    Array.isArray(targets) &&
+    newer.some(
+      (later) =>
+        later.complete === true &&
+        later.disposition === "pass" &&
+        later.mode === row.mode &&
+        later.targetHash === row.targetHash &&
+        Array.isArray(later.coverage?.targetIds) &&
+        targets.every((id: unknown) => later.coverage.targetIds.includes(id)),
+    )
+  );
 }
 
 function assessmentView(row: Obj, current: Map<string, string>) {
