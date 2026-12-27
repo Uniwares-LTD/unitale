@@ -272,9 +272,4 @@ test("a price that arrives after Cancel is not shown (#251)", async (t) => {
     [next.starting, next.retrying, next.problem, next.asked?.requestId],
     [false, false, null, "ask-3"],
   );
-  // A typed answer clears the change of its own question only.
-  read().answered("ask-2");
-  assert.equal(read().asked?.requestId, "ask-3");
-  read().answered("ask-3");
-  assert.equal(read().asked, null);
 });

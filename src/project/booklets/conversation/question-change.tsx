@@ -67,10 +67,9 @@ export function useQuestionChange(
   const [quoting, setQuoting] = useState(false);
   // A price that arrives after Cancel is not shown: it would lock the text again (#251).
   const pricing = useRef(0);
-  // The same for a start that answers after its question's change was cleared, and the
-  // question whose change is held now: this outlives the questions (#256, limit 5).
+  // The same for a start that ends after its question's change was cleared: this
+  // outlives the questions (#256, limit 5).
   const starts = useRef(0);
-  const holding = useRef<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
@@ -94,7 +93,6 @@ export function useQuestionChange(
     // Nothing ticked has no price: priced again, it is offered as at first, none ticked.
     const none = choosable && !wanted.length;
     const chosen = none ? available : wanted;
-    holding.current = next.requestId;
     setAsked(next);
     setProblem(null);
     // Nothing to price: no change is left for this part and none can be bought (#251).
@@ -200,7 +198,6 @@ export function useQuestionChange(
   const cancel = useCallback(() => {
     pricing.current++;
     starts.current++;
-    holding.current = null;
     setStarting(false);
     setQuoting(false);
     setPicked(null);
@@ -209,11 +206,6 @@ export function useQuestionChange(
     setUnsent(null);
     setProblem(null);
   }, []);
-
-  /** The creator answered the question another way: its change, price and error go. */
-  function answered(requestId: string) {
-    if (holding.current === requestId) cancel();
-  }
 
   return {
     offered: scope !== null,
@@ -231,7 +223,6 @@ export function useQuestionChange(
     review,
     start,
     cancel,
-    answered,
   };
 }
 

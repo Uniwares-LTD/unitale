@@ -445,13 +445,22 @@ export function BookConversation({
       void refresh();
     },
   );
-  const changeAsked = changing.asked?.requestId;
+  const changeAsked = changing.asked;
   const resetChange = changing.cancel;
-  // A new question replaces an earlier one's change. In a layout effect, so it runs before
+  const { turns } = data;
+  // A new question replaces an earlier one's change, and so does any other answer to its
+  // own question, whenever the page learns of it. In a layout effect, so it runs before
   // the reply box prices the new question's own proposal and never clears that.
   useLayoutEffect(() => {
-    if (open && changeAsked && open.requestId !== changeAsked) resetChange();
-  }, [open, changeAsked, resetChange]);
+    if (!changeAsked) return;
+    const { requestId, reply } = changeAsked;
+    const given = turns.find((turn) => turn.requestId === requestId)?.reply;
+    if (
+      (open && open.requestId !== requestId) ||
+      (given && encodeReply(given) !== encodeReply(reply))
+    )
+      resetChange();
+  }, [open, turns, changeAsked, resetChange]);
 
   // A woken long poll carries the conversation. `sentAt` is when the poll was sent,
   // which is before the server read it. While a read is in flight, or after a read
@@ -1470,7 +1479,6 @@ export function ReplyDock({
     if (result && result !== "unknown") setProblem(result);
     else if (!result) {
       setChoices([]);
-      changing.answered(turn.requestId);
     }
   }
   function approve() {
