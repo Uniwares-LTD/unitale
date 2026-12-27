@@ -1098,6 +1098,20 @@ export function bookletRepositoryV2(
   async function owned(productionId: string, session: ClientSession) {
     return context.owned(id.parse(productionId), session, 2);
   }
+  /** The versions these sources name, read in one command, by id. */
+  async function citedRevisions(
+    sources: { revisionId: string }[],
+    session: ClientSession,
+  ) {
+    const rows = await readImmutables<RevisionV2>(
+      db,
+      "bookletRevisions",
+      actor.uid,
+      sources.map((source) => source.revisionId),
+      session,
+    );
+    return new Map(rows.map((row) => [row._id, row]));
+  }
   async function readRevision(
     p: ProductionV2,
     revisionId: string,
@@ -1351,6 +1365,18 @@ export function bookletRepositoryV2(
         citedBy: draft.artifactId,
         citedByRevision: draft._id,
       }));
+    // The walk ends at the accepted versions: they are read together, not one each.
+    const cited = await citedRevisions(
+      [
+        ...pending,
+        ...[...entries.values()].flatMap(({ artifact }) =>
+          artifact.acceptedRevisionId
+            ? [{ revisionId: artifact.acceptedRevisionId }]
+            : [],
+        ),
+      ],
+      session,
+    );
     while (pending.length) {
       const source = pending.pop()!;
       const entry = entries.get(source.artifactId);
@@ -1392,21 +1418,18 @@ export function bookletRepositoryV2(
               ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
               : reviseFirst(source.citedBy, [source.artifactId]),
         );
-      const row =
-        selected.get(source.revisionId) ??
-        (await revisions.findOne(
-          {
-            ownerId: actor.uid,
-            productionId: p._id,
-            _id: source.revisionId,
-            artifactId: source.artifactId,
-            contentHash: source.contentHash,
-          },
-          { session },
-        ));
+      // Another version (kept, or not accepted yet): read with the rest still to check.
+      if (!cited.has(source.revisionId))
+        for (const [key, row] of await citedRevisions(
+          [source, ...pending].filter((next) => !cited.has(next.revisionId)),
+          session,
+        ))
+          cited.set(key, row);
+      const row = cited.get(source.revisionId);
       if (
         !entry ||
         !row ||
+        row.productionId !== p._id ||
         row.contentHash !== source.contentHash ||
         row.artifactId !== source.artifactId ||
         row.kind !== entry.artifact.kind ||
@@ -1854,14 +1877,9 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Register the work target first: it is not registered.",
             );
+          const cited = await citedRevisions(value.sources, session);
           for (const source of value.sources) {
-            const row = await readImmutable<RevisionV2>(
-              db,
-              "bookletRevisions",
-              actor.uid,
-              source.revisionId,
-              session,
-            );
+            const row = cited.get(source.revisionId);
             if (
               !row ||
               row.productionId !== p._id ||
@@ -3376,6 +3394,28 @@ export function bookletRepositoryV2(
             );
           let content = value.content;
           let sources = value.sources;
+          // The artifact's versions, newest first and without their content: one read
+          // answers whether this call saved one already and what the next number is.
+          const versions = () =>
+            revisions
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  artifactId: value.artifactId,
+                },
+                {
+                  session,
+                  projection: {
+                    ordinal: 1,
+                    "provenance.operationId": 1,
+                    "assets.assetId": 1,
+                  },
+                },
+              )
+              .sort({ ordinal: -1 })
+              .toArray();
+          let saved: Awaited<ReturnType<typeof versions>> | undefined;
           let reused: RevisionV2 | null = null;
           let preservedRevision: RevisionV2 | null = null;
           const image =
@@ -3393,6 +3433,7 @@ export function bookletRepositoryV2(
             );
             await guardEvidence(p, value.provenance.evidenceIds, session);
             const pageAssets = new Map<string, string>();
+            const cited = await citedRevisions(sources, session);
             for (const page of content.pages) {
               const parent = p.subjects.find(
                 (subject) =>
@@ -3404,21 +3445,13 @@ export function bookletRepositoryV2(
               const source = sources.find(
                 (source) => source.artifactId === artifact?.id,
               );
-              const selected =
-                source &&
-                (await revisions.findOne(
-                  {
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    _id: source.revisionId,
-                    artifactId: source.artifactId,
-                    contentHash: source.contentHash,
-                    kind: "page-image",
-                  },
-                  { session },
-                ));
+              const selected = source && cited.get(source.revisionId);
               if (
-                selected?.content.kind !== "page-image" ||
+                !selected ||
+                selected.productionId !== p._id ||
+                selected.artifactId !== source.artifactId ||
+                selected.contentHash !== source.contentHash ||
+                selected.content.kind !== "page-image" ||
                 selected.content.asset.assetId !== page.assetId
               )
                 throw bookletConflict(
@@ -3820,18 +3853,17 @@ export function bookletRepositoryV2(
                 artifact.kind,
               ),
             });
-            const priorWrite = await revisions.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                artifactId: artifact.id,
-                "provenance.operationId": observed.callId,
-                ...(content.kind === "reference" ||
-                content.kind === "page-image"
-                  ? { "assets.assetId": content.asset.assetId }
-                  : {}),
-              },
-              { session },
+            const pictureId =
+              content.kind === "reference" || content.kind === "page-image"
+                ? content.asset.assetId
+                : null;
+            saved = await versions();
+            // The first one: a version saved again later keeps the same call.
+            const priorWrite = saved.findLast(
+              (version) =>
+                version.provenance.operationId === observed.callId &&
+                (!pictureId ||
+                  version.assets.some((asset) => asset.assetId === pictureId)),
             );
             if (priorWrite)
               return {
@@ -3971,14 +4003,9 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Remove the duplicate source or asset identity: one is listed twice.",
             );
+          const cited = await citedRevisions(sources, session);
           for (const source of sources) {
-            const row = await readImmutable<RevisionV2>(
-              db,
-              "bookletRevisions",
-              actor.uid,
-              source.revisionId,
-              session,
-            );
+            const row = cited.get(source.revisionId);
             if (
               !row ||
               row.productionId !== p._id ||
@@ -4045,18 +4072,7 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Match the content's subject identity to its artifact: it differs.",
             );
-          const prior = await revisions
-            .find(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                artifactId: artifact.id,
-              },
-              { session },
-            )
-            .sort({ ordinal: -1 })
-            .limit(1)
-            .next();
+          const [prior] = saved ?? (await versions());
           const row = revisionV2Schema.parse({
             _id: randomUUID(),
             documentVersion: 2,

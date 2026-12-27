@@ -2409,21 +2409,15 @@ export function bookletExchangeToolV2(deps: {
         const cited = image ? sources.map((source) => source.revisionId) : [];
         // Sequential: `bound` is one transaction session, which takes one operation at a time.
         const attempt = (await earlierReviews([revision.contentHash])) + 1;
-        const referenceRevisions = cited.length
-          ? await bound
-              .collection<{ _id: string; assets: { assetId: string }[] }>(
-                "bookletRevisions",
-              )
-              .find(
-                {
-                  _id: { $in: cited },
-                  ownerId: actor.uid,
-                  kind: "reference",
-                },
-                { projection: { assets: 1 } },
-              )
-              .toArray()
-          : [];
+        // The save just before read these versions: they are not read again.
+        const referenceRevisions = (
+          await readImmutables<RevisionV2>(
+            bound,
+            "bookletRevisions",
+            actor.uid,
+            cited,
+          )
+        ).filter((row) => row.kind === "reference");
         const own = revision.assets.map((asset) => asset.assetId);
         const beside = cited
           .flatMap(
