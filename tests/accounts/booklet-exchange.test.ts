@@ -8452,6 +8452,15 @@ test("booklet exchange", async (t) => {
             );
             assert.equal(passed.reviewNext, undefined);
             assert.equal(passed.acceptanceReview?.revisionId, specId);
+            // The finding it answered is no longer the Manager's to correct (run ba77ae4b:
+            // it tried to rewrite the locked story over it, and paused).
+            const findings = (facts: any) =>
+              facts.assessments.flatMap((row: any) =>
+                row.findings.map((finding: any) => finding.id),
+              );
+            const wording = `lock-${from}-review-1-wording`;
+            assert.ok(findings(open).includes(wording));
+            assert.ok(!findings(passed).includes(wording));
 
             // The advisory wording finding does not hold the page back.
             const accepted = await exchange({

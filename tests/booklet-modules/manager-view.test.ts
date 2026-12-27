@@ -1016,3 +1016,52 @@ test("reviewNext takes precedence over acceptNext and completeNext, but yields t
     undefined,
   );
 });
+
+test("a text or plan review that a newer pass of the same words answered is left out, and no other", () => {
+  const review = (id: string, change: any = {}) => ({
+    assessmentId: id,
+    mode: "specification",
+    disposition: "repair",
+    complete: true,
+    targetHash: "hash-1",
+    coverage: { targetIds: ["page-3-plan"] },
+    sources: [],
+    findings: [{ id: id + "-finding", classification: "confirmed" }],
+    limitations: [],
+    ...change,
+  });
+  const pass = (change: any = {}) =>
+    review("pass", { disposition: "pass", findings: [], ...change });
+  const left = (...assessments: any[]) => {
+    const view = managerView({ assessments, assessmentsOmitted: 4 });
+    return [
+      view.assessments.map((row: any) => row.assessmentId),
+      view.assessmentsOmitted,
+    ];
+  };
+  assert.deepEqual(left(pass(), review("old")), [["pass"], 5]);
+  const text = { mode: "text" };
+  assert.deepEqual(left(pass(text), review("old", text)), [["pass"], 5]);
+
+  // Newest first: a repair after the pass stands.
+  assert.deepEqual(left(review("new"), pass()), [["new", "pass"], 4]);
+  // So does one the pass does not speak for.
+  for (const change of [
+    { complete: false },
+    { targetHash: "hash-2" },
+    { mode: "whole_book" },
+    { coverage: { targetIds: ["page-4-plan"] } },
+  ])
+    assert.deepEqual(
+      left(pass(change), review("old")),
+      [["pass", "old"], 4],
+      JSON.stringify(change),
+    );
+  // A picture's two checks share its version: neither answers the other.
+  for (const mode of ["image", "whole_book", "correction"])
+    assert.deepEqual(
+      left(pass({ mode }), review("old", { mode })),
+      [["pass", "old"], 4],
+      mode,
+    );
+});

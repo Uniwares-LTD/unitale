@@ -7067,6 +7067,41 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               ),
               false,
             );
+            // #271: the index is bounded by what the Manager is shown, not by the revision
+            // IDs it never is: a finished page left out of it was made again.
+            const { subjects } = (await db
+              .collection("bookletProductions")
+              .findOne({ _id: production._id as never }))!;
+            const pages = Array.from({ length: 24 }, (_, n) => ({
+              id: "bound-page-" + n,
+              kind: "page",
+              label: "Page " + n,
+              pageRole: "story",
+              artifacts: ["page-spec", "page-image"].map((kind) => {
+                const revision = randomUUID();
+                return {
+                  id: `bound-page-${n}-${kind}`,
+                  kind,
+                  currentRevisionId: revision,
+                  acceptedRevisionId: revision,
+                };
+              }),
+            }));
+            const setSubjects = (value: unknown[]) =>
+              db
+                .collection("bookletProductions")
+                .updateOne(
+                  { _id: production._id as never },
+                  { $set: { subjects: value } },
+                );
+            await setSubjects(pages);
+            try {
+              const whole = await successful("context", {});
+              assert.deepEqual(whole.indexOmitted, []);
+              assert.equal(whole.indexComplete, true);
+            } finally {
+              await setSubjects(subjects);
+            }
             const newerAssessmentIds = Array.from(
               { length: 9 },
               (_, i) => "newer-preflight-preview-" + i,

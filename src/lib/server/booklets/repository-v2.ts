@@ -793,8 +793,89 @@ export function bookletRepositoryV2(
         saved.every((revision) => revision.createdAt > previous.createdAt),
     );
   }
-  const changeMade = (callId: string) =>
-    `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
+  /** Whether every character, place, sample or page a creator's change names was made
+   * again since that change. A change's scope closes with the first one accepted, and the
+   * others look accepted as they were. Its allocations name them: the checkpoint forgets a
+   * change at the next question, and never holds one started in Book details. */
+  async function changesMade(p: ProductionV2, session: ClientSession) {
+    const asked = await db
+      .collection("consumptionAllocations")
+      .find(
+        {
+          ownerId: actor.uid,
+          orderId: p.orderId,
+          subjectId: { $ne: null },
+          revoked: false,
+        },
+        { session, projection: { subjectId: 1, createdAt: 1 } },
+      )
+      .toArray();
+    if (!asked.length) return true;
+    const acceptedOf = (subjectId: unknown) =>
+      p.subjects
+        .filter((s) => s.id === subjectId)
+        .flatMap((s) => s.artifacts.flatMap((a) => a.acceptedRevisionId ?? []));
+    const saved = await revisions
+      .find(
+        {
+          _id: { $in: asked.flatMap((a) => acceptedOf(a.subjectId)) },
+          ownerId: actor.uid,
+          productionId: p._id,
+        },
+        { session, projection: { createdAt: 1, revalidatedFrom: 1 } },
+      )
+      .toArray();
+    return asked.every((a) => {
+      const accepted = acceptedOf(a.subjectId);
+      return saved.some(
+        (r) =>
+          accepted.includes(r._id) &&
+          !r.revalidatedFrom &&
+          r.createdAt > new Date(String(a.createdAt)),
+      );
+    });
+  }
+  /** Whether only the page list is left: every planned page has its accepted picture,
+   * nothing waits for acceptance or was made from older work, and every creator's
+   * change is finished. */
+  const onlyPageListLeft = async (p: ProductionV2, session: ClientSession) => {
+    const made = p.subjects
+      .flatMap((s) => s.artifacts)
+      .filter((a) => a.kind !== "book-manifest");
+    const { storyPages, includeCover } = p.creativeConfigSnapshot;
+    return (
+      p.currentManifestRevisionId === null &&
+      !scopeCharges(p).length &&
+      made.every(
+        (a) =>
+          !!a.acceptedRevisionId &&
+          a.acceptedRevisionId === a.currentRevisionId,
+      ) &&
+      made.filter((a) => a.kind === "page-image").length >=
+        storyPages + (includeCover ? 1 : 0) &&
+      !(
+        await olderWork(
+          p,
+          made.map((a) => a.id),
+          session,
+          { projected: true },
+        )
+      ).size &&
+      (await changesMade(p, session))
+    );
+  };
+  // Told to revise later work when none was left, the Manager sent finished pages again
+  // until the book paused (#251, staging 2026-12-27).
+  const finishBook = (callId: string) =>
+    `Finish the book: ${callId} already made this and every page is accepted. Revise nothing more; index and save the book-manifest next unless it is saved, then review it with whole_book.`;
+  const changeMade = async (
+    p: ProductionV2,
+    callId: string,
+    session: ClientSession,
+  ) =>
+    (await onlyPageListLeft(p, session))
+      ? finishBook(callId)
+      : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -880,7 +961,7 @@ export function bookletRepositoryV2(
           dispatch && (await changeAlreadyMade(p, dispatch, session));
         throw bookletConflict(
           made
-            ? changeMade(made.callId)
+            ? await changeMade(p, made.callId, session)
             : `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
       }
@@ -2204,9 +2285,9 @@ export function bookletRepositoryV2(
                   ),
               )
               .map((s) => s.id);
-            const attempted = row.correction
-              ? undefined
-              : history.find(
+            const attempts = row.correction
+              ? []
+              : history.filter(
                   (previous) =>
                     previous.actionKey !== row.actionKey &&
                     !(
@@ -2226,6 +2307,24 @@ export function bookletRepositoryV2(
                     !neverMade.some((id) => leftOutOfWhole(previous, id)) &&
                     !discarded.has(previous.callId),
                 );
+            // A failed attempt whose retry made all of this work is answered by the retry:
+            // naming the failure asked for a finding that cannot exist, and the book paused
+            // (#251, staging 2026-12-27).
+            const attempted =
+              attempts[0]?.status === "failed"
+                ? (attempts.find(
+                    (made) =>
+                      made.status === "succeeded" &&
+                      row.targetIds.every((id) =>
+                        made.targetIds.includes(id),
+                      ) &&
+                      attempts.every(
+                        (other) =>
+                          other.status !== "failed" ||
+                          other.createdAt < made.createdAt,
+                      ),
+                  ) ?? attempts[0])
+                : attempts[0];
             // Work already made and accepted is done: say so first, so the Manager goes
             // on rather than pausing on a refusal it cannot fix (staging 2026-12-21: a
             // creator's change, revised and accepted, was sent again and the book paused).
@@ -2264,8 +2363,10 @@ export function bookletRepositoryV2(
             if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
-                  ? changeMade(attempted.callId)
-                  : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
+                  ? await changeMade(p, attempted.callId, session)
+                  : (await onlyPageListLeft(p, session))
+                    ? finishBook(attempted.callId)
+                    : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
               );
             if (attempted && !remake)
               throw bookletConflict(
