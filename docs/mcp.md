@@ -580,8 +580,8 @@ Unchanged revalidation may retain an older body's review: `reviewedRevisionId`
 identifies that body, while Manager decides whether replacement context needs review.
 Identical content alone cannot borrow another revision's assessment. Context also
 lists the indexed subjects as `index` (ID, kind, label, page role and each artifact's
-ID, kind and current/accepted revision IDs, within 8 KiB; `indexComplete` is false
-when it is cut short), so the Manager sees an artifact it indexed before any revision
+ID, kind and current/accepted revision IDs, within 8 KiB as the Manager is shown them,
+without the revision IDs; `indexComplete` is false when it is cut short), so the Manager sees an artifact it indexed before any revision
 exists and need not re-read the production to recall it. When context
 reports an already completed production, native Manager facts/gate/finish return its
 committed outcome without another reasoning call; checkpoint intent alone cannot do so.
