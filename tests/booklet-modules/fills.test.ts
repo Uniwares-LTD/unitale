@@ -4384,3 +4384,65 @@ test("a cast refused for a new name is made afresh next, a correction never (#25
     reviews.pop();
   }
 });
+
+test("#251: a retry of the same request reads the failed call's sources, whatever the Manager lists", async () => {
+  // Local run 2026-12-27: a page composition timed out, and its retry was refused seven
+  // times because the Manager, never shown the failed call's sources, listed others.
+  const compose = (change: any = {}) => ({
+    service: "page-composer",
+    callId: "compose-2",
+    operation: "compose",
+    items: [{ targetIds: ["page-1"], input: { pageIds: ["page-1"] } }],
+    sources: ["char-nour-description", "book-style"],
+    registration: { retryOf: "compose-1" },
+    ...change,
+  });
+  const first = await fillAction(
+    "service",
+    compose({
+      callId: "compose-1",
+      sources: ["book-layout"],
+      registration: undefined,
+    }),
+    store(),
+  );
+  const failed = {
+    callId: "compose-1",
+    service: "page-composer",
+    operation: "compose",
+    status: "failed",
+    targetIds: first.registration.targets,
+    sources: first.sources,
+    requestPayload: first,
+    resultPayload: { status: "failed" },
+  };
+  const sourcesOf = async (change: any = {}, row: any = {}) =>
+    (
+      await fillAction(
+        "service",
+        compose(change),
+        store([{ ...failed, ...row }]),
+      )
+    ).sources;
+  assert.deepEqual(await sourcesOf(), failed.sources);
+  assert.deepEqual(await sourcesOf({ sources: undefined }), failed.sources);
+  // Left as sent: other work, a failure without a result, one that did not fail, a
+  // correction, and a source that has a newer version.
+  const sent = await sourcesOf({ registration: undefined });
+  assert.notDeepEqual(sent, failed.sources);
+  const changed = [{ ...compose().items[0], feedback: "Use one panel." }];
+  assert.deepEqual(await sourcesOf({ items: changed }), sent);
+  assert.deepEqual(await sourcesOf({}, { resultPayload: undefined }), sent);
+  assert.deepEqual(await sourcesOf({}, { status: "succeeded" }), sent);
+  assert.deepEqual(
+    await sourcesOf({
+      registration: {
+        retryOf: "compose-1",
+        correction: { family: "llm", findingIds: [] },
+      },
+    }),
+    sent,
+  );
+  const older = [tuple("rev-layout"), tuple("rev-style-0")];
+  assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
+});
