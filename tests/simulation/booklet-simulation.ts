@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Exchange replies, contexts and specialist requests are read as untyped JSON, as Dify reads them. */
 // The fault simulator (#271): a whole book against the real exchange, the Manager package's
 // real loop and the specialists' real `pack` code, on a disposable local database. There
-// is no model, no provider and no network: `fetch` throws.
+// is no model, no provider and no network: `fetch` throws. Only `claude-smoke.ts`, which
+// is opt-in, puts a real model in through `Faults.model`.
 //
 // - The Manager is `followRules`: it knows only the context and the reply, and does what
 //   the package's prompt says. It is the best case. A pause it reaches is one the real
@@ -43,6 +44,7 @@ import {
   grantCredits,
 } from "../../src/lib/server/store/credits";
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
+import { bookletApplication } from "../../src/lib/server/booklets/application";
 import { bookletUsageRefresh } from "../../src/lib/server/booklets/usage-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
@@ -69,6 +71,8 @@ export type Plan = {
   pages: number;
   language?: string;
   maxTextCalls?: number;
+  /** Extra text in every description and picture specification, as real models write. */
+  detail?: string;
   /** Sends the pictures of one kind together, up to four, as the prompt allows. */
   batch?: boolean;
   /** The checkpoints the Manager shows: none after "make the rest without asking me". */
@@ -112,6 +116,21 @@ export type Faults = {
     turn: number,
     rules: () => { actions: any[] },
   ) => object[] | undefined | Promise<object[] | undefined>;
+  /**
+   * A model that plays these parts ("manager" or a specialist's name) from the package's
+   * own prompts. Its answer goes on as it is, as Dify sends it.
+   */
+  model?: {
+    parts: string[];
+    ask: (call: ModelCall) => Promise<Record<string, any>>;
+  };
+};
+export type ModelCall = {
+  part: string;
+  node: string;
+  messages: { role: string; text: string }[];
+  /** The JSON schema the node gives the model for its answer. */
+  schema: object;
 };
 export type Creator = (question: {
   id: string;
@@ -129,6 +148,12 @@ const specialists = [
 ];
 const isPicture = (kind: string) =>
   kind === "reference" || kind === "page-image";
+
+const workflowGraph = (part: string) =>
+  parseYaml(readFileSync(packageDir + part + "/workflow.yaml", "utf8")).workflow
+    .graph;
+const schemaOf = (graph: any, id: string) =>
+  graph.nodes.find((node: any) => node.id === id).data.structured_output.schema;
 
 /** Starts the local database and the app's booklet services for one test file. */
 export async function startSimulation(t: TestContext) {
@@ -175,12 +200,10 @@ export async function startSimulation(t: TestContext) {
     toolResultBytes: 512 * 1024,
     responseBytes: 2 * 1024 * 1024,
   });
-  const graph = parseYaml(
-    readFileSync(packageDir + "manager/workflow.yaml", "utf8"),
-  ).workflow.graph;
-  const imageValidate = parseYaml(
-    readFileSync(packageDir + "image-executor/workflow.yaml", "utf8"),
-  ).workflow.graph.nodes.find((node: any) => node.id === "validate").data.code;
+  const graph = workflowGraph("manager");
+  const imageValidate = workflowGraph("image-executor").nodes.find(
+    (node: any) => node.id === "validate",
+  ).data.code;
   await createCreditIndexes(db);
   await bookletsServerExtension.indexes!(db);
 
@@ -239,8 +262,8 @@ export async function startSimulation(t: TestContext) {
       },
       creativeConfigSnapshot: {
         ...source.creativeConfigSnapshot,
-        maxCharacters: 4,
-        maxLocations: 4,
+        maxCharacters: Math.max(4, plan.characters.length),
+        maxLocations: Math.max(4, plan.places.length),
         storyPages: plan.pages,
         includeCover: false,
         styleSamples: 1,
@@ -248,7 +271,7 @@ export async function startSimulation(t: TestContext) {
         execution: {
           ...source.creativeConfigSnapshot.execution,
           maxTextCalls: plan.maxTextCalls ?? 200,
-          maxImageCalls: 40,
+          maxImageCalls: 60,
         },
       },
       subjects: [
@@ -455,7 +478,7 @@ export async function startSimulation(t: TestContext) {
           const request = String(node.params.request);
           let result: any;
           try {
-            result = specialist(service, request);
+            result = await specialist(service, request);
           } catch (error) {
             errors.push(error);
             throw error;
@@ -492,6 +515,26 @@ export async function startSimulation(t: TestContext) {
           return { structured: {} };
         },
         async llm(node) {
+          if (faults.model?.parts.includes("manager"))
+            try {
+              const answer = await faults.model.ask({
+                part: "manager",
+                node: node.id,
+                messages: node.messages,
+                schema: schemaOf(graph, node.id),
+              });
+              let actions: any = [];
+              try {
+                actions = JSON.parse(answer.actions_json);
+              } catch {
+                // The app gets it as it is, and refuses it.
+              }
+              decisions.push({ actions, reason: String(answer.reason) });
+              return answer;
+            } catch (error) {
+              errors.push(error);
+              throw error;
+            }
           const user = node.messages.at(-1)!.text;
           const context = JSON.parse(
             user.slice("Context:\n".length, user.indexOf(replyMark)),
@@ -535,15 +578,35 @@ export async function startSimulation(t: TestContext) {
           }
           const asked = (await production()).checkpoint.humanInteraction;
           questions.push(asked);
-          const part = asked.part ?? asked.questions?.[0] ?? {};
-          const answer = creator({ ...part, turn: asked });
-          if (answer === "leaves") return "timeout";
-          const response = JSON.stringify({
-            version: 1,
-            kind: "answer",
-            choices: answer.choices ?? [],
-            text: answer.text ?? "",
-          });
+          const parts: any[] = asked.questions ?? [asked.part ?? {}];
+          const answers = parts.map((part) =>
+            creator({ ...part, turn: asked }),
+          );
+          const replies = answers.flatMap((answer) =>
+            answer === "leaves"
+              ? []
+              : [
+                  {
+                    version: 1,
+                    kind: "answer",
+                    choices: answer.choices ?? [],
+                    text: answer.text ?? "",
+                  },
+                ],
+          );
+          if (replies.length < parts.length) return "timeout";
+          const response = JSON.stringify(
+            parts.length === 1
+              ? replies[0]
+              : {
+                  version: 1,
+                  kind: "answers",
+                  items: replies.map((reply, i) => ({
+                    partId: parts[i].id,
+                    reply,
+                  })),
+                },
+          );
           await db.collection("runDecisions").insertOne({
             _id: randomUUID() as never,
             uid: "owner",
@@ -584,14 +647,39 @@ export async function startSimulation(t: TestContext) {
       };
     }
 
-    function specialist(service: string, text: string) {
+    async function specialist(service: string, text: string) {
       const request = JSON.parse(text);
-      if (service === "image-executor")
+      if (service === "image-executor") {
+        requests.push(request);
         return JSON.parse(
           runCode(imageValidate, { request: text }, 30000).result,
         );
+      }
       assert.ok(specialists.includes(service), "Unknown specialist " + service);
       requests.push(request);
+      const { model } = faults;
+      // A review with pictures stays simulated: the model is sent no picture.
+      if (model?.parts.includes(service) && !request.references?.length) {
+        // The specialist's whole workflow: its checks, its prompt, its `pack` code.
+        const own = workflowGraph(service);
+        const never = async () => assert.fail("A specialist only writes");
+        const outputs = await simulator(
+          own,
+          { execution_ready: "true" },
+          { request: text, references: [] },
+        ).run({
+          tool: never,
+          human: never,
+          llm: (node) =>
+            model.ask({
+              part: service,
+              node: node.id,
+              messages: node.messages,
+              schema: schemaOf(own, node.id),
+            }),
+        });
+        return JSON.parse(String(outputs.result));
+      }
       const failure = faults.fail?.({
         service,
         operation: request.operation,
@@ -762,6 +850,12 @@ export async function startSimulation(t: TestContext) {
     }
     return {
       run,
+      /** What the creator's own pages read: Book details, and the conversation. */
+      app: bookletApplication(
+        db,
+        { uid: "owner", authTime: 1 },
+        { types: [] as never },
+      ),
       production,
       contents,
       startChange,
@@ -836,7 +930,10 @@ function create(request: any, item: any, plan: Plan): any[] {
         name: person.name,
         subjectKind,
         description:
-          (before?.description ?? person.name + " in the story.") + note,
+          (before?.description ??
+            [person.name + " in the story.", plan.detail]
+              .filter(Boolean)
+              .join(" ")) + note,
         establishedFacts: before?.establishedFacts ?? person.facts ?? [],
         continuityConstraints: before?.continuityConstraints ?? [],
       },
@@ -918,7 +1015,8 @@ function create(request: any, item: any, plan: Plan): any[] {
       )?.content;
       return [
         one("image-spec", {
-          purpose: `Show ${facts?.name ?? "the style"}.` + note,
+          purpose:
+            `Show ${facts?.name ?? "the style"}. ${plan.detail ?? ""}` + note,
           requiredFeatures: [],
           style: sources("style")[0] ?? {},
         }),
@@ -999,9 +1097,11 @@ export function followRules(
   const act = (reason: string, ...actions: object[]) => ({ actions, reason });
   const pause = (reason: string) => act(reason, { action: "pause" });
   // The roster says who is in the book now; before it is saved, the plan does.
-  const roster: string[] | undefined = did("roster")
-    ? JSON.parse(context.contents.roster.excerpt).subjectIds
-    : undefined;
+  // A roster whose text was trimmed away says nothing.
+  const roster: string[] | undefined =
+    did("roster") && context.contents.roster?.excerpt?.endsWith("}")
+      ? JSON.parse(context.contents.roster.excerpt).subjectIds
+      : undefined;
   const people = [
     ...plan.characters.map((c) => ({ ...c, kind: "character" })),
     ...plan.places.map((c) => ({ ...c, kind: "location" })),
@@ -1164,7 +1264,7 @@ export function followRules(
           kind: p.kind,
         })),
       ),
-      ...saved.slice(0, 6).map((artifactId: string) => ({
+      ...saved.map((artifactId: string) => ({
         action: "save_revision",
         artifactId,
         content: { callId: latest.callId },
@@ -1470,12 +1570,20 @@ export function followRules(
     if (!did(id + "-picture"))
       return next(id + "-picture", "reference", subject);
   }
-  if (!answered("characters") && !context.stageLocks.references)
+  if (!answered("characters") && !context.stageLocks.references) {
+    // "{type:"image",target,assetId,alt}": the ID is only in the picture's own text.
+    const target = people[0].id + "-picture";
+    const assetId = /"assetId":"([^"]+)"/.exec(
+      context.contents[target]?.excerpt ?? "",
+    )?.[1];
+    if (!assetId) return pause("No asset ID to show the picture: " + target);
     return ask("characters", {
       type: "image",
-      target: people[0].id + "-picture",
+      target,
+      assetId,
       alt: "The character",
     });
+  }
   const pages = Array.from({ length: plan.pages }, (_, i) => ({
     id: "page-" + (i + 1),
     kind: "page",

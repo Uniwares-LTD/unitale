@@ -10,7 +10,12 @@
 //     --test tests/simulation/booklet-faults.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startSimulation, type Faults, type Plan } from "./booklet-simulation";
+import {
+  startSimulation,
+  type Creator,
+  type Faults,
+  type Plan,
+} from "./booklet-simulation";
 
 const plan: Plan = {
   characters: [
@@ -26,6 +31,17 @@ const holding = (contents: Record<string, { content: any }>, word: string) =>
   Object.keys(contents).filter((id) =>
     JSON.stringify(contents[id].content).includes(word),
   );
+/** Where `word` is in a request, so a leak names the exact field. */
+const paths = (value: unknown, word: string, at = ""): string[] =>
+  typeof value === "string"
+    ? value.includes(word)
+      ? [at]
+      : []
+    : value && typeof value === "object"
+      ? Object.entries(value).flatMap(([key, inner]) =>
+          paths(inner, word, at + "/" + (Array.isArray(value) ? "*" : key)),
+        )
+      : [];
 const reasons = (run: { decisions: { reason: string }[]; view: any }) =>
   run.decisions.map((d) => d.reason).join(" > ") + "\n" + run.view.text;
 
@@ -41,6 +57,23 @@ test("booklet fault simulator", async (t) => {
     if (only && !name.includes(only)) return;
     ran++;
     await t.test(name, { todo }, run);
+  };
+  /** A Run at its own step limit is no pause: the app starts the next one itself. */
+  const toTheEnd = async (
+    b: Awaited<ReturnType<typeof sim.newBook>>,
+    creator?: Creator,
+  ) => {
+    let run = await b.run(creator);
+    for (let more = 0; more < 4 && /step limit/.test(run.view.text); more++) {
+      const next = await b.run(creator);
+      run = {
+        ...next,
+        questions: [...run.questions, ...next.questions],
+        refusals: [...run.refusals, ...next.refusals],
+        decisions: [...run.decisions, ...next.decisions],
+      };
+    }
+    return run;
   };
   try {
     await journey(
@@ -90,57 +123,65 @@ test("booklet fault simulator", async (t) => {
 
     // One permanent journey through the changes that break state together: a story change
     // with a rename and a removal, a decision refused half-way, and a change to a picture.
+    const playCombo = async () => {
+      let refusedOnce = false;
+      const faults: Faults = {
+        // The page subjects are indexed; then the outline is sent again, which is refused.
+        decide: (context) => {
+          const drawn = context.index
+            .flatMap((s: any) => s.artifacts)
+            .some((a: any) => a.id === "hill-picture" && a.accepted);
+          if (refusedOnce || !drawn) return undefined;
+          refusedOnce = true;
+          return [
+            {
+              action: "index",
+              subjects: [
+                {
+                  id: "page-1",
+                  kind: "page",
+                  label: "Page 1",
+                  pageRole: "story",
+                },
+              ],
+              artifacts: [],
+            },
+            {
+              action: "service",
+              final: true,
+              service: "story-planner",
+              callId: "again",
+              operation: "outline",
+              items: [{ targetId: "book" }],
+              sources: ["concept"],
+            },
+          ];
+        },
+      };
+      const b = await sim.newBook({ ...plan, checkpoints: ["story"] }, faults);
+      const first = await b.run(() => "leaves");
+      assert.equal(first.questions.length, 1, reasons(first));
+      await b.startChange(
+        "story",
+        [],
+        "The kite lands in a forest. Please rename friend to Maya and remove dog.",
+      );
+      const sentBefore = b.requests.length;
+      const run = await b.run();
+      const { subjects } = await b.app.view("production");
+      return {
+        run,
+        contents: await b.contents(),
+        requests: b.requests.slice(sentBefore),
+        subjects,
+      };
+    };
+    let played: ReturnType<typeof playCombo> | undefined;
+    const combo = () => (played ??= playCombo());
     await journey(
       "combo: a story change, a rename, a removal and a half-refused decision",
       async () => {
-        let refusedOnce = false;
-        const faults: Faults = {
-          // The page subjects are indexed; then the outline is sent again, which is refused.
-          decide: (context) => {
-            const drawn = context.index
-              .flatMap((s: any) => s.artifacts)
-              .some((a: any) => a.id === "hill-picture" && a.accepted);
-            if (refusedOnce || !drawn) return undefined;
-            refusedOnce = true;
-            return [
-              {
-                action: "index",
-                subjects: [
-                  {
-                    id: "page-1",
-                    kind: "page",
-                    label: "Page 1",
-                    pageRole: "story",
-                  },
-                ],
-                artifacts: [],
-              },
-              {
-                action: "service",
-                final: true,
-                service: "story-planner",
-                callId: "again",
-                operation: "outline",
-                items: [{ targetId: "book" }],
-                sources: ["concept"],
-              },
-            ];
-          },
-        };
-        const b = await sim.newBook(
-          { ...plan, checkpoints: ["story"] },
-          faults,
-        );
-        const first = await b.run(() => "leaves");
-        assert.equal(first.questions.length, 1, reasons(first));
-        await b.startChange(
-          "story",
-          [],
-          "The kite lands in a forest. Please rename friend to Maya and remove dog.",
-        );
-        const run = await b.run();
-        const contents = await b.contents();
-
+        const { run, contents } = await combo();
         assert.equal(run.end, "complete", reasons(run));
         // The half-refused decision: what came before the refusal stands, once.
         assert.equal(run.refusals.length, 1, JSON.stringify(run.refusals));
@@ -162,6 +203,171 @@ test("booklet fault simulator", async (t) => {
       },
       "#251: the writer is still given the removed character",
     );
+    await journey(
+      "combo: no later step is given the old name or the removed character",
+      async () => {
+        const { requests } = await combo();
+        // The cast is where the change is made, and a rewrite needs the old text it
+        // changes (`units`): neither is a leak.
+        const made = requests.findIndex((r) => r.operation === "cast");
+        assert.ok(made >= 0, "The cast was never made again");
+        const leaks = requests.slice(made + 1).flatMap((request) =>
+          ["Leo", "Rex"].flatMap((name) =>
+            paths(request, name)
+              .filter((path) => !path.includes("/content/units/"))
+              .map((path) => `${request.operation} ${path}: ${name}`),
+          ),
+        );
+        assert.deepEqual([...new Set(leaks)], []);
+      },
+      "the subject's label keeps the old name for good, and the text review is still sent the removed character",
+    );
+    await journey(
+      "combo: Book details shows the new name",
+      async () => {
+        const { subjects } = await combo();
+        assert.equal(subjects.find((s) => s.id === "friend")?.label, "Maya");
+      },
+      "a subject's label can never change after it is indexed (staging, 27 December: Biscuit)",
+    );
+
+    for (const [size, characters, places] of [
+      ["4 characters and 3 places", 4, 3],
+      ["6 characters and 3 places", 6, 3],
+    ] as const)
+      await journey(
+        `trimming: a book with ${size} keeps its picture IDs, subjects and language`,
+        async () => {
+          const lost = new Set<string>();
+          const trimmed = new Set<string>();
+          const people = (kind: string, count: number) =>
+            Array.from({ length: count }, (_, i) => ({
+              id: `${kind}-${i + 1}`,
+              name: `${kind} ${i + 1}`,
+            }));
+          const b = await sim.newBook(
+            {
+              characters: people("character", characters),
+              places: people("place", places),
+              pages: 4,
+              language: "ar",
+              checkpoints: ["characters"],
+              detail: "A long line about how it looks and moves. ".repeat(12),
+            },
+            {
+              decide: async (context) => {
+                for (const note of context.contextTrimmed ?? [])
+                  trimmed.add(note);
+                if (context.contextOverCap) lost.add("over the cap");
+                if (!/^Arabic\./.test(context.bookletLanguage ?? ""))
+                  lost.add("the language");
+                for (const subject of (await b.production()).subjects) {
+                  if (!context.index.some((s: any) => s.id === subject.id))
+                    lost.add("subject " + subject.id);
+                  for (const a of subject.artifacts) {
+                    if (!["reference", "page-image"].includes(a.kind)) continue;
+                    if (!a.currentRevisionId) continue;
+                    const { assets } = (await b.db
+                      .collection("bookletRevisions")
+                      .findOne({ _id: a.currentRevisionId }))!;
+                    if (
+                      !context.contents[a.id]?.excerpt?.includes(
+                        assets[0].assetId,
+                      )
+                    )
+                      lost.add("picture ID of " + a.id);
+                  }
+                }
+                return undefined;
+              },
+            },
+          );
+          const run = await toTheEnd(b);
+          // Without a trim this proves nothing.
+          assert.ok(trimmed.has("excerpts-dropped"), [...trimmed].join());
+          assert.deepEqual([...lost], []);
+          assert.equal(run.end, "complete", reasons(run));
+        },
+        `#408 keeps the picture IDs${characters > 4 ? "; past 8 KiB the last pages still leave the index" : ""}`,
+      );
+
+    for (const { stage, category, subjects, words, lock } of [
+      {
+        stage: "story",
+        category: "story",
+        subjects: [],
+        words: "The kite lands in a forest.",
+        lock: "story",
+      },
+      {
+        stage: "characters",
+        category: "reference",
+        subjects: ["friend"],
+        words: "Give Leo a red raincoat.",
+        lock: "references",
+      },
+    ] as const)
+      await journey(
+        `parity: a finished change sent again gets one answer, before and after its lock (${stage})`,
+        async () => {
+          const answers: Record<string, string> = {};
+          let asked = "";
+          const b = await sim.newBook(
+            { ...plan, checkpoints: [stage] },
+            {
+              decide: (context) => {
+                const change = context.checkpoint.humanInteraction?.change;
+                const reason: string | undefined =
+                  context.checkpoint.refusals?.at(-1)?.note;
+                if (asked && reason) {
+                  answers[asked] = reason;
+                  asked = "";
+                  // As on staging, 27 December: a locked stage reads as a dead end.
+                  if (!/Go on with/.test(reason)) return [{ action: "pause" }];
+                }
+                const settled =
+                  change &&
+                  context.checkpoint.humanInteraction.acted &&
+                  !context.reviseNext &&
+                  !context.unaccepted?.length &&
+                  !context.acceptanceReview;
+                const state = context.stageLocks[lock] ? "locked" : "open";
+                if (!settled || answers[state]) return undefined;
+                asked = state;
+                return [
+                  {
+                    action: "service",
+                    final: true,
+                    service:
+                      stage === "story" ? "story-planner" : "art-director",
+                    callId: "again-" + state + "-" + Date.now(),
+                    operation: stage === "story" ? "concept" : "character_spec",
+                    intent: "revise",
+                    items: [
+                      {
+                        targetId: stage === "story" ? "book" : subjects[0],
+                        feedback: words,
+                      },
+                    ],
+                    sources: stage === "story" ? [] : ["style"],
+                  },
+                ];
+              },
+            },
+          );
+          await b.run(() => "leaves");
+          await b.startChange(category, [...subjects], words, {
+            id: stage,
+            prompt: "Is this right?",
+          });
+          const run = await toTheEnd(b);
+          const same = (text = "") => text.replace(/call-\d+/g, "a call");
+          assert.match(answers.open ?? "never sent", /already made this/);
+          assert.equal(same(answers.locked), same(answers.open), reasons(run));
+          assert.equal(run.end, "complete", reasons(run));
+        },
+        "#407: a locked stage answers only that it is locked",
+      );
 
     await journey(
       "a picture change after the story lock changes the picture, never the locked text",
@@ -232,16 +438,28 @@ test("booklet fault simulator", async (t) => {
     // neither.
     const canGoOn = async (
       b: Awaited<ReturnType<typeof sim.newBook>>,
-      stop: RegExp,
+      stop?: RegExp,
+      creator?: Creator,
     ) => {
-      const paused = await b.run();
-      assert.match(reasons(paused), stop);
-      await b.pressContinue();
-      const run = await b.run();
-      assert.ok(
-        run.end === "complete" || run.questions.length,
-        "Continue pauses again: " + run.view.text,
-      );
+      let run = await toTheEnd(b, creator);
+      if (stop) assert.match(reasons(run), stop);
+      const stops: string[] = [];
+      while (run.end !== "complete" && !run.questions.length) {
+        // Call names change from Run to Run; the reason for the pause does not.
+        const reason = run.view.text.replace(/call-\d+/g, "a call");
+        assert.ok(
+          !stops.includes(reason),
+          "Continue pauses again: " + run.view.text,
+        );
+        assert.ok(
+          stops.length < 5,
+          "Continue keeps pausing: " + stops.join(" | "),
+        );
+        stops.push(reason);
+        await b.pressContinue();
+        run = await toTheEnd(b, creator);
+      }
+      return run;
     };
     let findings = 0;
     const wrong = (targetId: string) => [
@@ -264,13 +482,10 @@ test("booklet fault simulator", async (t) => {
               ? wrong("friend-spec")
               : undefined,
         });
-        const run = await b.run(() => ({ choices: ["keep"] }));
+        const run = await canGoOn(b, undefined, () => ({ choices: ["keep"] }));
         assert.equal(run.questions.length, 1, reasons(run));
         assert.deepEqual(run.refusals, []);
-        // Three corrections and a review more can reach the Run's step limit, where the
-        // app starts the next Run by itself.
-        const last = /step limit/.test(run.view.text) ? await b.run() : run;
-        assert.equal(last.end, "complete", reasons(last));
+        assert.equal(run.end, "complete", reasons(run));
       },
       "#251 decision 3: the Manager's prompt pauses here",
     );
@@ -355,6 +570,28 @@ test("booklet fault simulator", async (t) => {
       "the Manager's prompt pauses after the third review; not seen on staging",
     );
 
+    await journey(
+      "an answer the app cannot read, sent again and again, stops the Run",
+      async () => {
+        let sent = 0;
+        const b = await sim.newBook(plan, {
+          model: {
+            parts: ["manager"],
+            // An answer cut short; after 12 it stops, so the test ends.
+            ask: async () => ({
+              actions_json:
+                ++sent > 12 ? '[{"action":"pause"}]' : '[{"action":"pause"',
+              reason: "I stop here.",
+            }),
+          },
+        });
+        const run = await b.run();
+        // As the guard does for any other steps that save nothing.
+        assert.ok(sent <= 9, sent + " paid decisions and nothing saved");
+        assert.match(run.view.text, /made no progress/);
+      },
+      "an unreadable answer is counted, but the stop after 8 steps without progress is never checked",
+    );
     await journey(
       "a book at its text limit has a way to finish",
       async () => {
