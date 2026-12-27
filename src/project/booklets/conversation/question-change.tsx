@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -30,6 +30,18 @@ type Scope = NonNullable<BookletConversation["change"]>;
 type Asked = { requestId: string; key: string; reply: BookletReply };
 type Problem = "failed" | "busy" | "unknown" | "changed";
 
+/** Characters and places are changed one by one: with several shown, the creator picks. */
+const choosesFrom = (scope: Scope | null) =>
+  scope?.category === "reference" && scope.subjects.length > 1;
+
+/**
+ * The subjects ticked when a change is first priced. The typed text is not read to guess
+ * which ones it is about, and all of them ticked would redraw every one: with several to
+ * choose from, none is ticked until the creator says which (#251).
+ */
+export const firstTicked = (scope: Scope) =>
+  choosesFrom(scope) ? [] : scope.subjects.map((subject) => subject.id);
+
 /**
  * G21: a change the Manager proposes at a question is priced as soon as the turn opens
  * (the package's included change, or credits), and only the creator's confirmation sends
@@ -52,24 +64,34 @@ export function useQuestionChange(
     effect: BookletChangeEffect | null;
   } | null>(null);
   const [quoting, setQuoting] = useState(false);
+  // A price that arrives after Cancel is not shown: it would lock the text again (#251).
+  const pricing = useRef(0);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
   const [unsent, setUnsent] = useState<BookletProductionCommand | null>(null);
   // Characters and places are changed one by one (R06): the creator says which of the
-  // shown ones the change is for. Everything shown, until they choose.
+  // shown ones the change is for. None is ticked until they choose (#251).
   const [picked, setPicked] = useState<string[] | null>(null);
-  const choosable =
-    scope?.category === "reference" && scope.subjects.length > 1;
-  const subjects = (scope?.subjects ?? [])
-    .map((subject) => subject.id)
-    .filter((id) => !choosable || !picked || picked.includes(id));
+  const choosable = choosesFrom(scope);
+  const available = (scope?.subjects ?? [])
+    .filter((subject) => !choosable || !subject.soldOut)
+    .map((subject) => subject.id);
+  const subjects = available.filter(
+    (id) => !choosable || !picked || picked.includes(id),
+  );
 
-  async function review(next: Asked, chosen: string[] = subjects) {
+  async function review(next: Asked, wanted: string[] = subjects) {
     if (!scope || quoting) return;
+    // Nothing ticked has no price: priced again, it is offered as at first, none ticked.
+    const none = choosable && !wanted.length;
+    const chosen = none ? available : wanted;
     setAsked(next);
     setProblem(null);
+    // Nothing to price: no change is left for this part and none can be bought (#251).
+    if (scope.soldOut) return;
     setQuoting(true);
+    const turn = ++pricing.current;
     try {
       // A fresh version for every quote; the server rechecks it and the scope.
       const view = await api(path, bookletViewSchema);
@@ -84,9 +106,12 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      if (turn !== pricing.current) return;
+      const ticked = picked && !none ? chosen : firstTicked(scope);
+      if (choosable && !picked) setPicked(ticked);
       setQuote({
         requestId,
-        subjects: chosen,
+        subjects: ticked,
         version: view.version,
         quoteHash: result.quoteHash,
         credits: result.credits,
@@ -94,10 +119,11 @@ export function useQuestionChange(
         effect: result.effect,
       });
     } catch {
+      if (turn !== pricing.current) return;
       setQuote(null);
       setProblem("failed");
     } finally {
-      setQuoting(false);
+      if (turn === pricing.current) setQuoting(false);
     }
   }
 
@@ -163,6 +189,8 @@ export function useQuestionChange(
   }
 
   function cancel() {
+    pricing.current++;
+    setQuoting(false);
     setPicked(null);
     setQuote(null);
     setAsked(null);
@@ -175,6 +203,7 @@ export function useQuestionChange(
     asked,
     // The question moved on: its price is no longer offered.
     quote: scope ? quote : null,
+    soldOut: !!asked && !!scope?.soldOut,
     quoting,
     starting,
     problem,
@@ -192,6 +221,7 @@ export function QuestionChangeQuote({
   onCancel = state.cancel,
   cancelLabel,
   onReprice,
+  replying = false,
 }: {
   state: ReturnType<typeof useQuestionChange>;
   /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
@@ -200,6 +230,8 @@ export function QuestionChangeQuote({
   cancelLabel?: string;
   /** Prices the proposal again after its price could not be read or changed (G21). */
   onReprice?: () => void;
+  /** A typed answer to the same question is on its way: only one of the two may go. */
+  replying?: boolean;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -209,7 +241,23 @@ export function QuestionChangeQuote({
     unknown: t("mc0cbfcd14937"),
     changed: t("me90b5655e574"),
   };
-  const missing = quote ? quote.credits - quote.available : 0;
+  // Nothing is ticked yet, so there is no price to show or to be short of.
+  const undecided =
+    !!quote && state.choices.length > 0 && !quote.subjects.length;
+  const missing = quote && !undecided ? quote.credits - quote.available : 0;
+  if (state.soldOut)
+    return (
+      <div className="space-y-3" role="status">
+        <Notice title={t("m014dca5d9a09")} />
+        <Button
+          type="button"
+          className="min-h-(--control-touch-sm) w-full"
+          onClick={onCancel}
+        >
+          {t("m0c58a776bd06")}
+        </Button>
+      </div>
+    );
   if (!quote && !problem) return null;
   return (
     <div className="space-y-3" role="status">
@@ -252,7 +300,10 @@ export function QuestionChangeQuote({
                       id={`question-change-${subject.id}`}
                       checked={quote.subjects.includes(subject.id)}
                       disabled={
-                        state.starting || state.quoting || state.retrying
+                        subject.soldOut ||
+                        state.starting ||
+                        state.quoting ||
+                        state.retrying
                       }
                       onCheckedChange={(checked) =>
                         state.pick(subject.id, checked === true)
@@ -260,6 +311,11 @@ export function QuestionChangeQuote({
                     />
                     <FieldLabel htmlFor={`question-change-${subject.id}`}>
                       <bdi>{subject.label}</bdi>
+                      {subject.soldOut && (
+                        <span className="text-supporting text-muted-foreground">
+                          {t("m99139a3609c4")}
+                        </span>
+                      )}
                     </FieldLabel>
                   </Field>
                 ))}
@@ -267,18 +323,17 @@ export function QuestionChangeQuote({
             </FieldSet>
           )}
           {/* With nothing ticked there is no change to describe. */}
-          {quote.effect &&
-            (quote.subjects.length > 0 || !state.choices.length) && (
-              <ChangeEffect effect={quote.effect} />
-            )}
-          <p className="text-supporting text-muted-foreground">
-            {quote.credits === 0
-              ? t("mc286b09f35f1")
-              : t("mcc1d89950812", {
-                  credits: quote.credits,
-                  available: quote.available,
-                })}
-          </p>
+          {quote.effect && !undecided && <ChangeEffect effect={quote.effect} />}
+          {!undecided && (
+            <p className="text-supporting text-muted-foreground">
+              {quote.credits === 0
+                ? t("mc286b09f35f1")
+                : t("mcc1d89950812", {
+                    credits: quote.credits,
+                    available: quote.available,
+                  })}
+            </p>
+          )}
           {missing > 0 ? (
             <>
               <Notice tone="error" title={t("m90dd4c8a6b77", { missing })} />
@@ -302,7 +357,8 @@ export function QuestionChangeQuote({
             <div className="flex flex-wrap gap-2">
               <SubmitButton
                 pending={state.starting}
-                disabled={!quote.subjects.length && state.choices.length > 0}
+                // A new tick is not in the change until its price is back.
+                disabled={undecided || state.quoting || replying}
                 className="min-h-(--control-touch-sm) grow"
                 onClick={() => void state.start()}
               >

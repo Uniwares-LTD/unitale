@@ -22,6 +22,7 @@ export const events = [
   "booklet-stop-breaker",
   "booklet-step-untimed",
   "booklet-storage-swept",
+  "booklet-books-erased",
   "booklet-auto-continued",
   "booklet-auto-continue-refused",
   "ai-stream-attempt",

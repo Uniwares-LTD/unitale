@@ -98,7 +98,7 @@ content (`overview.facts`, `synopsis.body`, character and location `description`
 | Part                     | Cut rule                                                                        | Flag                                      | Prompt mentions it |
 | ------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------- | ------------------ |
 | `sources`                | 16 rows, 8 KiB, ordered by random revision ID                                   | `sourcesComplete`                         | No                 |
-| `index`                  | 64 subjects, 8 KiB                                                              | `indexComplete`                           | No                 |
+| `index`                  | 64 subjects, 8 KiB as the Manager is shown them                                 | `indexComplete`                           | No                 |
 | `work`                   | newest 16, 8 KiB, Manager rows excluded                                         | `workComplete`                            | No                 |
 | `assessments`            | newest 8, 8 KiB                                                                 | `assessmentsComplete`                     | No                 |
 | `corrections`            | 16, 8 KiB                                                                       | `correctionsComplete`                     | No                 |

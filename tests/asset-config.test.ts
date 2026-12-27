@@ -53,7 +53,7 @@ test("private asset config defaults to Mongo and validates explicit server-only 
   );
 });
 
-test("the Mongo byte store, explicit or by default, is refused outside local work", () => {
+test("the MongoDB byte store, explicit or by default, is refused outside local work", () => {
   for (const APP_ENV of ["staging", "production"])
     for (const env of [{ APP_ENV }, { APP_ENV, ASSET_STORE: "mongo" }])
       assert.throws(
@@ -91,4 +91,24 @@ test("the file store is selected only locally with an absolute root", () => {
     { APP_ENV: "production" },
   ])
     assert.throws(() => parseAssetConfig({ ...env, ...override }));
+});
+
+test("the module selections that need the asset store match the shared table used by the deployment tooling", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { requiredConfigurationsFor } = await import("../src/lib/project");
+  const table = JSON.parse(
+    await readFile(
+      new URL("./fixtures/asset-module-rule.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { cases: { modules: string[]; assets: boolean }[] };
+  assert.equal(table.cases.length, 128);
+  for (const { modules, assets } of table.cases) {
+    const required = requiredConfigurationsFor(modules as never[]);
+    assert.equal(
+      required.has("assets") || required.has("runs"),
+      assets,
+      modules.join(",") || "(none)",
+    );
+  }
 });

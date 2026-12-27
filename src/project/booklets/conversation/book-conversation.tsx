@@ -1687,6 +1687,7 @@ export function ReplyDock({
         onCancel={proposal ? decline : undefined}
         cancelLabel={proposal ? t("m1c5c33202f9c") : undefined}
         onReprice={proposal && change ? priceProposal : undefined}
+        replying={sending}
       />
       {problem && (
         <div className="flex flex-wrap items-center gap-2" role="alert">

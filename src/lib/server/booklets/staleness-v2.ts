@@ -118,6 +118,23 @@ export function reviseFirst(artifactId: string, older: string[]) {
   return `Revise ${artifactId} first: it was made from ${from}. Then send this again.`;
 }
 
+/** Artifact kinds in the order they are made: the step that remakes one reads earlier ones. */
+const reviseOrder = [
+  "concept",
+  "outline",
+  // Before the manuscript, so its names are in step ahead of the rewrite (#251).
+  "roster",
+  "description",
+  "manuscript",
+  "style",
+  "image-spec",
+  "reference",
+  "book-layout",
+  "page-spec",
+  "page-image",
+  "book-manifest",
+];
+
 /**
  * The refusal while work made from older work remains: one revision to send now (the first,
  * in book order, not made from other flagged work), then the rest. Naming them all at once
@@ -131,13 +148,13 @@ export function reviseAll(
   const ready = names.filter(
     (id) => !older.get(id)!.some((from) => older.has(from)),
   );
-  // Revise roster and descriptions before the manuscript when both are ready (#251:
-  // keeps character/location names in sync ahead of rewriting the story).
+  // Several can be ready at once: go in the order each step reads the others, or the
+  // dispatch asks for a different one than this names. After a changed concept the outline
+  // and the roster were both ready; the roster was named, a cast reads the outline, and the
+  // book paused between the two (#251, staging 2026-12-26, run 8cf8575b).
   const rank = (id: string) => {
-    const kind = kinds?.get(id);
-    if (kind === "roster" || kind === "description") return 0;
-    if (kind === "manuscript") return 2;
-    return 1;
+    const at = reviseOrder.indexOf(kinds?.get(id) ?? "");
+    return at < 0 ? reviseOrder.length : at;
   };
   const next = [...ready].sort((a, b) => rank(a) - rank(b))[0] ?? names[0];
   const rest = names.filter((id) => id !== next);
@@ -148,7 +165,13 @@ export function reviseAll(
     .get(next)!
     .map((id) => `an earlier ${id}`)
     .join(" and ");
-  return `Revise ${next} first (intent revise): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
+  // A reconcile step reads the manuscript, so while that is old too it would be refused.
+  const how =
+    kinds?.get(next) === "description" &&
+    rest.some((id) => kinds?.get(id) === "manuscript")
+      ? ", with story-planner cast for a character or locations for a place"
+      : "";
+  return `Revise ${next} first (intent revise${how}): it was made from ${from}. Nothing else is built or reviewed until then.${after}`;
 }
 
 type Reviewed = {

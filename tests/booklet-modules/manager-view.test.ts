@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  boundContents,
   contextLimits,
+  documentBytes,
   excerptOf,
   managerContext,
   answeredBytesMax,
@@ -145,6 +147,36 @@ test("what the bounded facts left out is listed, not flagged", () => {
     [empty.indexOmitted, empty.contentsOmitted, empty.workOmitted],
     [[], [], 0],
   );
+});
+
+test("the book's language is named in words, after the facts (#251)", () => {
+  const named = (tag?: string) => {
+    const context = long();
+    context.production = {
+      ...context.production,
+      brief: { ...context.production?.brief, language: { tag } },
+    };
+    return managerContext(context);
+  };
+  const english = named("en");
+  assert.equal(
+    JSON.parse(english).bookletLanguage,
+    "English. Write every question, label and reason for the creator in English, even when an earlier question shown here is in another language.",
+  );
+  // In a context under the cap, only what to do next follows it.
+  const keys = Object.keys(JSON.parse(english));
+  assert.deepEqual(
+    keys
+      .slice(keys.indexOf("bookletLanguage") + 1)
+      .filter((key) => !/Next$/.test(key)),
+    [],
+  );
+  assert.match(
+    JSON.parse(named("ar")).bookletLanguage,
+    /^Arabic\. .* in Arabic, even when /,
+  );
+  assert.match(JSON.parse(named("not a tag")).bookletLanguage, /^not a tag\./);
+  assert.ok(!("bookletLanguage" in JSON.parse(named())));
 });
 
 test("a stand-in latest stays marked, and its result is sent without hashes", () => {
@@ -470,6 +502,110 @@ test("over the cap, the pictures about to be drawn keep their excerpts and the c
   assert.ok(context.excerptsCut.includes("page-10-spec"));
   // The hint is one fixed sentence; the IDs are listed once.
   assert.doesNotMatch(context.contextHint, /book-concept|page-/);
+});
+
+test("a 6-character book over every limit still gives the Manager each picture's asset ID (#251)", () => {
+  // Staging, 2026-12-27: a book with four characters lost every excerpt, and the Manager
+  // paused because it had no asset ID to show the redrawn character with.
+  const byId = new Map<string, unknown>();
+  const assetIds: Record<string, string> = {};
+  const index: any[] = [];
+  const add = (id: string, kind: string, kinds: [string, number][]) => {
+    const artifacts = kinds.map(([name, bytes]) => {
+      const artifact = id + "-" + name;
+      const revision = "r-" + artifact;
+      const picture = name === "reference" || name === "page-image";
+      if (picture)
+        assetIds[artifact] = String(Object.keys(assetIds).length)
+          .padStart(2, "0")
+          .repeat(32);
+      byId.set(
+        revision,
+        picture
+          ? {
+              kind: name,
+              asset: { assetId: assetIds[artifact], sha256: "f".repeat(64) },
+            }
+          : { kind: name, text: "x".repeat(bytes) },
+      );
+      return {
+        id: artifact,
+        kind: name,
+        currentRevisionId: revision,
+        acceptedRevisionId: revision,
+      };
+    });
+    index.push({ id, kind, label: id, pageRole: null, artifacts });
+  };
+  add("book", "book", [
+    ["concept", 1800],
+    ["outline", 2600],
+    ["roster", 900],
+    ["manuscript", 6000],
+    ["style", 1200],
+    ["book-layout", 2400],
+  ]);
+  for (let n = 1; n <= 6; n++)
+    add("char-" + n, "character", [
+      ["description", 1100],
+      ["image-spec", 3000],
+      ["reference", 0],
+    ]);
+  for (let n = 1; n <= 16; n++)
+    add("page-" + n, "page", [
+      ["page-spec", 1500],
+      ["page-image", 0],
+    ]);
+  const artifacts = index.flatMap((subject) => subject.artifacts);
+  const read = (workBytes: number) => {
+    const { contents, omitted } = boundContents(artifacts, byId);
+    const text = managerContext({
+      productionId: "six",
+      version: 1,
+      state: "in-progress",
+      checkpointVersion: 1,
+      checkpoint: { journal: [] },
+      index,
+      contents,
+      contentsOmitted: omitted,
+      work: [{ callId: "work", note: "w".repeat(workBytes) }],
+      latest: null,
+    });
+    return JSON.parse(text);
+  };
+  const shown = (context: any) =>
+    Object.fromEntries(
+      Object.entries(context.contents)
+        .filter(([, entry]: any) => "assetId" in entry)
+        .map(([id, entry]: any) => [id, entry.assetId]),
+    );
+  assert.equal(Object.keys(assetIds).length, 22);
+
+  // Every excerpt dropped, and the context fits.
+  const dropped = read(5_000);
+  assert.ok(dropped.contextTrimmed.includes("excerpts-dropped"));
+  assert.ok(size(dropped) <= contextLimits.total, String(size(dropped)));
+  assert.deepEqual(shown(dropped), assetIds);
+  for (const entry of Object.values(dropped.contents) as any[])
+    assert.ok(!("excerpt" in entry));
+  // A picture has nothing to cut, so it is never listed as cut.
+  for (const id of dropped.excerptsCut ?? []) assert.ok(!(id in assetIds), id);
+
+  // The facts alone pass the cap: that is said, and the asset IDs stay.
+  const over = read(contextLimits.total);
+  assert.equal(over.contextOverCap, true);
+  assert.deepEqual(shown(over), assetIds);
+
+  // The limit on all contents leaves out texts, never a picture.
+  const limit = documentBytes.contents;
+  documentBytes.contents = 8 * 1024;
+  try {
+    const bounded = read(0);
+    assert.ok(bounded.contentsOmitted.includes("page-16-page-spec"));
+    assert.deepEqual(shown(bounded), assetIds);
+  } finally {
+    documentBytes.contents = limit;
+  }
 });
 
 test("a subject named in undrawn keeps its excerpts though its picture is accepted (#251)", () => {
@@ -879,4 +1015,53 @@ test("reviewNext takes precedence over acceptNext and completeNext, but yields t
       .reviewNext,
     undefined,
   );
+});
+
+test("a text or plan review that a newer pass of the same words answered is left out, and no other", () => {
+  const review = (id: string, change: any = {}) => ({
+    assessmentId: id,
+    mode: "specification",
+    disposition: "repair",
+    complete: true,
+    targetHash: "hash-1",
+    coverage: { targetIds: ["page-3-plan"] },
+    sources: [],
+    findings: [{ id: id + "-finding", classification: "confirmed" }],
+    limitations: [],
+    ...change,
+  });
+  const pass = (change: any = {}) =>
+    review("pass", { disposition: "pass", findings: [], ...change });
+  const left = (...assessments: any[]) => {
+    const view = managerView({ assessments, assessmentsOmitted: 4 });
+    return [
+      view.assessments.map((row: any) => row.assessmentId),
+      view.assessmentsOmitted,
+    ];
+  };
+  assert.deepEqual(left(pass(), review("old")), [["pass"], 5]);
+  const text = { mode: "text" };
+  assert.deepEqual(left(pass(text), review("old", text)), [["pass"], 5]);
+
+  // Newest first: a repair after the pass stands.
+  assert.deepEqual(left(review("new"), pass()), [["new", "pass"], 4]);
+  // So does one the pass does not speak for.
+  for (const change of [
+    { complete: false },
+    { targetHash: "hash-2" },
+    { mode: "whole_book" },
+    { coverage: { targetIds: ["page-4-plan"] } },
+  ])
+    assert.deepEqual(
+      left(pass(change), review("old")),
+      [["pass", "old"], 4],
+      JSON.stringify(change),
+    );
+  // A picture's two checks share its version: neither answers the other.
+  for (const mode of ["image", "whole_book", "correction"])
+    assert.deepEqual(
+      left(pass({ mode }), review("old", { mode })),
+      [["pass", "old"], 4],
+      mode,
+    );
 });

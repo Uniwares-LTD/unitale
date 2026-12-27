@@ -161,6 +161,8 @@ workflow:
                         prompt += "Exact text begins:\n" + text["text"] + "\nExact text ends.\n"
                     if not lettering:
                         prompt += "No visible lettering or speech bubbles.\n"
+                    else:
+                        prompt += "Add no quotation marks the exact text lacks. Unless the specification or a correction above asks otherwise, place speech bubbles and captions so they read in the order given, top to bottom and " + ("right to left" if any(x.get("kind") == "book-layout" and x.get("direction") == "rtl" for x in contents if isinstance(x, dict)) else "left to right") + ", and put only dialogue in a bubble whose tail points to its speaker.\n"
                     prepared = {"callId": r["callId"], "imageKind": data["imageKind"], "prompt": prompt, "settings": settings, "sources": sources, "references": [identity(ref) for ref in refs]}
                     prepared["requestHash"] = digest(prepared)
                     result = {"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": "prepare", "status": "succeeded", "items": [{"itemId": item["itemId"], "status": "succeeded", "prepared": prepared}]}

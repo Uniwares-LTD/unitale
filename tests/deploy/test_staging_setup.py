@@ -52,7 +52,9 @@ class SetupTests(unittest.TestCase):
         revision = 'a'*40
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'project.config.json').write_text(json.dumps({'slug': 'child'}))
+            (root / 'project.config.json').write_text(json.dumps({'slug': 'child', 'modules': ['credits', 'runs']}))
+            # The new-host path starts from a host-input file; only then are the credential files required.
+            (root / 'child-staging-host-input.json').write_text('{}')
             config = {'runtime': {'MONGODB_DATABASE': 'child_staging', 'FIREBASE_PROJECT_ID': 'shared-staging',
                                  'APP_ORIGIN': 'https://child.example', 'PAYMENTS_MODE': 'disabled', 'ASSET_STORE': 's3',
                                  'ASSET_S3_ENDPOINT': 'https://objects.example', 'ASSET_S3_REGION': 'auto', 'ASSET_S3_BUCKET': 'child-assets'},
@@ -61,7 +63,7 @@ class SetupTests(unittest.TestCase):
             (root / 'child-staging-web.json').write_text(json.dumps({'projectId': 'shared-staging', 'appId': 'parent-app', 'apiKey': 'public', 'authDomain': 'unibase.example'}))
             with patch.object(setup, 'load', return_value=config), patch.object(setup.subprocess, 'check_output', return_value=revision):
                 _, _, missing, invalid = setup.inspect(root, 'child', revision, root)
-            self.assertCountEqual(invalid, ['child-staging-database.json', 'child-staging-web.json'])
+            self.assertCountEqual(invalid, ['child-staging-database.json', 'child-staging-web.json', 'child-staging-host-input.json'])
             self.assertIn('firebase-staging-service-account.json', missing)
             # The object-store credentials are two protected files, named when absent, never guessed.
             self.assertIn('child/staging/staging-asset-s3-access-key-id.txt', missing)
@@ -71,6 +73,32 @@ class SetupTests(unittest.TestCase):
                 with patch.object(setup, 'load', return_value=bad), patch.object(setup.subprocess, 'check_output', return_value=revision):
                     with self.assertRaisesRegex(ValueError, expected):
                         setup.inspect(root, 'child', revision, root)
+
+    def test_object_store_credentials_are_required_only_on_the_new_host_path_and_with_the_modules(self):
+        revision = 'a'*40
+        names = ['child/staging/staging-asset-s3-access-key-id.txt', 'child/staging/staging-asset-s3-secret-access-key.txt']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / 'project.config.json'
+            config = {'runtime': {'MONGODB_DATABASE': 'child_staging', 'FIREBASE_PROJECT_ID': 'shared-staging',
+                                 'APP_ORIGIN': 'https://child.example', 'PAYMENTS_MODE': 'disabled', 'ASSET_STORE': 's3',
+                                 'ASSET_S3_ENDPOINT': 'https://objects.example', 'ASSET_S3_REGION': 'auto', 'ASSET_S3_BUCKET': 'child-assets'},
+                      'atlas': {'mongoUser': 'child_staging'}, 'google': {'projectId': 'shared-staging'}}
+            def inspect(value=config):
+                with patch.object(setup, 'load', return_value=value), patch.object(setup.subprocess, 'check_output', return_value=revision):
+                    return setup.inspect(root, 'child', revision, root)
+            manifest.write_text(json.dumps({'slug': 'child', 'modules': ['files']}))
+            # No host-input file: not the new-host path, the credential files are not asked for.
+            _, found, missing, _ = inspect()
+            self.assertFalse(set(names) & set(missing))
+            self.assertEqual(found['assetStorage'], {})
+            (root / 'child-staging-host-input.json').write_text('{}')
+            self.assertTrue(set(names) <= set(inspect()[2]))
+            # Without the files and runs modules there is no bucket requirement at all.
+            manifest.write_text(json.dumps({'slug': 'child', 'modules': ['mcp']}))
+            self.assertFalse(set(names) & set(inspect()[2]))
+            plain = {**config, 'runtime': {**config['runtime'], 'ASSET_STORE': 'mongo'}}
+            inspect(plain)
 
     def test_identity_and_local_settings_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

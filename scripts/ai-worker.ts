@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseConfig } from "../src/lib/config/schema";
 import { parseDatabaseConfig } from "../src/lib/config/database";
 import { parseAssetConfig } from "../src/lib/config/assets";
+import { requiredModuleConfigurations } from "../src/lib/project";
 import { readSettings } from "../src/lib/server/settings";
 import { providerForRun, tracingForRun } from "../src/lib/server/runs/provider";
 import { prepareRunInputs } from "../src/lib/server/runs/service";
@@ -35,6 +36,7 @@ import { processOneResultApplication } from "../src/lib/server/domain-results";
 import { responsivenessMaintenance } from "../src/lib/server/booklets/responsiveness";
 import { stepMaintenance } from "../src/lib/server/booklets/abandoned-calls";
 import { storageMaintenance } from "../src/lib/server/booklets/storage-cleanup";
+import { erasureMaintenance } from "../src/lib/server/booklets/erasure";
 import { autoContinueMaintenance } from "../src/lib/server/booklets/auto-continue";
 import { moduleEnabled } from "../src/lib/project";
 import type { StepLimits } from "../src/lib/contracts/settings";
@@ -184,6 +186,15 @@ async function maintenanceCycle(db: Db, recording: boolean) {
         );
         return false;
       })) || worked;
+  // Deleted books past their 30 days (#325); advisory too.
+  if (moduleEnabled("booklets"))
+    worked =
+      (await erasureMaintenance(db, new Date()).catch(() => {
+        console.warn(
+          '{"event":"booklet-erasure-maintenance-failed","severity":"warn"}',
+        );
+        return false;
+      })) || worked;
   // A Run that ended at its step budget and was not continued yet (#64, K8).
   if (moduleEnabled("booklets"))
     worked =
@@ -199,6 +210,13 @@ async function maintenanceCycle(db: Db, recording: boolean) {
 async function main() {
   const mode = process.env.DIFY_MODE ?? "disabled";
   const base = parseConfig(process.env);
+  // Refuse to start on a byte-store setting that the app would reject (ADR 0001), for
+  // projects whose modules use the store (the condition check-env.ts uses).
+  if (
+    requiredModuleConfigurations.has("assets") ||
+    requiredModuleConfigurations.has("runs")
+  )
+    parseAssetConfig(process.env);
   const databaseConfig = parseDatabaseConfig(
     process.env,
     base.server.environment,

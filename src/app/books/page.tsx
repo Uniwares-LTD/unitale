@@ -67,6 +67,8 @@ export default async function Page({
     <PageMessages path="/books">
       <BookLibrary
         books={books}
+        // Also during a search: a book deleted from the results is said to be here.
+        deleted={await app.deletedBooks()}
         search={search}
         nextPages={next && pages < maxPages ? pages + 1 : null}
       />

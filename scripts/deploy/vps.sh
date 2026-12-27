@@ -126,7 +126,7 @@ else
   [[ "$image" =~ ^ghcr.io/[a-z0-9_.-]+/[a-z0-9_.-]+@sha256:[a-f0-9]{64}$ ]] || { echo 'Immutable GHCR digest required' >&2; exit 1; }
   [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || { echo 'Invalid commit' >&2; exit 1; }
   python3 "$script_dir/check-tracked.py" "$config" "$target"
-  values=$(python3 "$script_dir/config.py" "$config" "$target")
+  values=$(python3 "$script_dir/config.py" "$config" "$target" --host-only)
   mapfile -t settings <<< "$values"
   [[ "$image" == "${settings[3]}@"* ]] || { echo 'Image repository does not match project configuration' >&2; exit 1; }
   candidate=$(mktemp -d "$base/releases/$commit.XXXXXXXX")

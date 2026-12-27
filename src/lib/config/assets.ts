@@ -19,10 +19,9 @@ export type AssetConfig =
 export function parseAssetConfig(
   env: Record<string, string | undefined>,
 ): AssetConfig {
-  // Unset means the Mongo byte store, but only where APP_ENV is local or unset (the
-  // same rule as rateConfig): local work then needs no object store or credentials.
-  // Any other environment must name `s3`. This runs at boot for the web app
-  // (instrumentation) and the AI worker, and again on every use.
+  // Unset means the MongoDB byte store, but only where APP_ENV is local or unset: local
+  // work then needs no object store or credentials. Any other environment must name `s3`
+  // (ADR 0001). This runs at boot for the web app and every worker, and again on every use.
   const mode = env.ASSET_STORE ?? "mongo";
   if (mode === "mongo") {
     if ((env.APP_ENV ?? "local") !== "local")

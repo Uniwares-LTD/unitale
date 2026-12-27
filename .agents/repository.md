@@ -26,7 +26,7 @@ requests there. Preserve existing work branches; see the [adapter](repository-ad
 ## Binary data
 
 Owner decision, 2026-12-19: images and files are stored in object storage (`ASSET_STORE=s3`;
-`ASSET_STORE=fs` for local work and tests), never as new bytes in MongoDB. Since the release of 2026-12-20 the app and the AI worker refuse the Mongo byte store outside `APP_ENV=local`, and the deployment tooling requires `ASSET_STORE=s3`. See
+`ASSET_STORE=fs` for local work and tests), never as new bytes in MongoDB. Since the release of 2026-12-20 the app and the AI worker refuse (the payment worker too, since the import of Unibase `16161b0e`) the Mongo byte store outside `APP_ENV=local`, and the deployment tooling requires `ASSET_STORE=s3`. See
 [ADR 0001](../docs/decisions/0001-binary-data-in-object-storage.md) and [deployment](../docs/deployment.md#object-storage-for-bytes-staging-and-production).
 
 ## Template imports

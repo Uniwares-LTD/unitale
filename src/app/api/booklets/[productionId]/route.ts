@@ -41,7 +41,7 @@ export async function GET(
   });
 }
 
-// POST: revision quote/start, retry and continue. Each command has a strict
+// POST: revision quote/start, retry, continue, delete and restore. Each command has a strict
 // schema and a stable key; ownership is rechecked fresh by the facade.
 export async function POST(
   request: Request,
@@ -60,6 +60,12 @@ export async function POST(
       productionId,
       command,
     );
-    return json(result, command.action === "quote-revision" ? 200 : 202);
+    // Work that a Run carries on answers 202; these three are done when they answer.
+    return json(
+      result,
+      ["quote-revision", "delete", "restore"].includes(command.action)
+        ? 200
+        : 202,
+    );
   });
 }
