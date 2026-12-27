@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -49,6 +49,8 @@ export function useQuestionChange(
     available: number;
   } | null>(null);
   const [quoting, setQuoting] = useState(false);
+  // A price that arrives after Cancel is not shown: it would lock the text again (#251).
+  const pricing = useRef(0);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
@@ -70,6 +72,7 @@ export function useQuestionChange(
     // Nothing to price: no change is left for this part and none can be bought (#251).
     if (scope.soldOut) return;
     setQuoting(true);
+    const turn = ++pricing.current;
     try {
       // A fresh version for every quote; the server rechecks it and the scope.
       const view = await api(path, bookletViewSchema);
@@ -84,6 +87,7 @@ export function useQuestionChange(
           subjects: chosen,
         },
       });
+      if (turn !== pricing.current) return;
       // With some of them out of changes, the one the text is about may be among those:
       // none is ticked until the creator says which.
       const undecided =
@@ -98,10 +102,11 @@ export function useQuestionChange(
         available: result.availableCredits,
       });
     } catch {
+      if (turn !== pricing.current) return;
       setQuote(null);
       setProblem("failed");
     } finally {
-      setQuoting(false);
+      if (turn === pricing.current) setQuoting(false);
     }
   }
 
@@ -167,6 +172,8 @@ export function useQuestionChange(
   }
 
   function cancel() {
+    pricing.current++;
+    setQuoting(false);
     setPicked(null);
     setQuote(null);
     setAsked(null);
@@ -195,10 +202,13 @@ export function useQuestionChange(
 export function QuestionChangeQuote({
   state,
   onDrop,
+  onDecline,
 }: {
   state: ReturnType<typeof useQuestionChange>;
   /** The creator goes on without the change: the typed text goes too. */
   onDrop: () => void;
+  /** Where the words must still answer the question: sends them without the change. */
+  onDecline?: (reply: BookletReply) => void;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -208,6 +218,21 @@ export function QuestionChangeQuote({
     unknown: t("mc0cbfcd14937"),
     changed: t("me90b5655e574"),
   };
+  const { asked } = state;
+  const decline = onDecline && asked ? () => onDecline(asked.reply) : undefined;
+  // Beside it, a way back: the typed words stay, to reword or to choose an answer (#251).
+  const back = (width = "") =>
+    decline && (
+      <Button
+        type="button"
+        variant="outline"
+        className={`min-h-(--control-touch-sm) ${width}`}
+        disabled={state.starting}
+        onClick={state.cancel}
+      >
+        {t("m19766ed6ccb2")}
+      </Button>
+    );
   const missing = quote ? quote.credits - quote.available : 0;
   if (state.soldOut)
     return (
@@ -216,13 +241,17 @@ export function QuestionChangeQuote({
         <Button
           type="button"
           className="min-h-(--control-touch-sm) w-full"
-          onClick={() => {
-            state.cancel();
-            onDrop();
-          }}
+          onClick={
+            decline ??
+            (() => {
+              state.cancel();
+              onDrop();
+            })
+          }
         >
           {t("m0c58a776bd06")}
         </Button>
+        {back("w-full")}
       </div>
     );
   if (!quote && !problem) return null;
@@ -290,10 +319,11 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm) w-full"
-                onClick={state.cancel}
+                onClick={decline ?? state.cancel}
               >
-                {t("m19766ed6ccb2")}
+                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
+              {back("w-full")}
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -310,10 +340,11 @@ export function QuestionChangeQuote({
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
                 disabled={state.starting}
-                onClick={state.cancel}
+                onClick={decline ?? state.cancel}
               >
-                {t("m19766ed6ccb2")}
+                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
+              {back()}
             </div>
           )}
         </>

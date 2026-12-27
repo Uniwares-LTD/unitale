@@ -206,6 +206,9 @@ export function bookletLifecycleV2(
           // The server's own continuation never clears a stop flagged since it looked.
           if (options.refuseStopped && live.stopRequested)
             throw bookletConflict("The booklet was stopped.");
+          // The new Run counts its limits from the records first: the saved totals (D21)
+          // may be older than the last Run's end, and would pause it once more.
+          delete live.usage;
           // Saved with the flow, so a resume after a refused start keeps it.
           if (lateReply) live.pendingLateReply = { flowId, ...lateReply };
           else delete live.pendingLateReply;
