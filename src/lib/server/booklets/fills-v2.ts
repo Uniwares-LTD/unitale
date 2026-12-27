@@ -38,6 +38,7 @@ export type FillWork = {
   targetIds: string[];
   sources: { artifactId: string; revisionId: string; contentHash: string }[];
   evidenceIds?: string[];
+  requestPayload?: unknown;
   resultPayload?: unknown;
 };
 /** The stored records the fills read; the exchange binds them to its transaction. */
@@ -501,6 +502,37 @@ export function creatorKeeps(production: Obj): KeptVersion[] {
 }
 
 /**
+ * Whether a revision was made from the locked manuscript: it cites that revision, or it is
+ * a page's plan that cites the current layout, which holds the manuscript's words. Pages
+ * composed before the app added the manuscript itself (2026-12-25) cite the layout alone, so
+ * one stopped over locked wording was never offered its review (#251, run d4eb6285).
+ */
+export function madeFromLocked(
+  production: Obj,
+  locked: { artifactId: string; revisionId: string },
+  revision: {
+    kind?: unknown;
+    sources?: { artifactId: string; revisionId: string }[];
+  },
+): boolean {
+  const cites = (artifactId: unknown, revisionId: unknown) =>
+    (revision.sources ?? []).some(
+      (source) =>
+        source.artifactId === artifactId && source.revisionId === revisionId,
+    );
+  if (cites(locked.artifactId, locked.revisionId)) return true;
+  return (
+    revision.kind === "page-spec" &&
+    (Array.isArray(production.subjects) ? production.subjects : [])
+      .flatMap((s: Obj) => (Array.isArray(s?.artifacts) ? s.artifacts : []))
+      .some(
+        (a: Obj) =>
+          a?.kind === "book-layout" && cites(a.id, a.currentRevisionId),
+      )
+  );
+}
+
+/**
  * Facts the reviewer judges against: `creatorFacts` plus `lockedText` when the story
  * stage is locked over an accepted current manuscript (#251, Book C) and `creatorKeeps`
  * for the versions the creator kept. Creative specialists keep `creatorFacts` alone.
@@ -794,8 +826,48 @@ class Filler {
       }
       used.add(item.itemId);
     });
+    if (!review) await this.retrySources(args, registration);
     args.registration = registration;
     return args;
+  }
+
+  /**
+   * A retry of the same request reads what the failed call read. The Manager is never shown
+   * that call's sources, and another list makes it other work, refused for a failure that
+   * returned a result (#251). A source changed since, or a new answer, is left as it was sent.
+   */
+  private async retrySources(args: Obj, registration: Obj) {
+    if (
+      typeof registration.retryOf !== "string" ||
+      isObj(registration.correction) ||
+      args.service === "image-executor"
+    )
+      return;
+    const failed = await this.store.work(registration.retryOf);
+    const before = failed?.requestPayload;
+    if (
+      failed?.status !== "failed" ||
+      failed.resultPayload === undefined ||
+      !isObj(before)
+    )
+      return;
+    const request = (of: Obj) =>
+      fingerprint([
+        of.service,
+        of.operation,
+        of.intent,
+        (of.items as Obj[]).map((item) => ({ ...item, itemId: null })),
+        of.constraints?.creatorAnswers ?? null,
+      ]);
+    if (
+      request(before) === request(args) &&
+      failed.sources.every(
+        (source) =>
+          this.artifacts.get(source.artifactId)?.artifact.currentRevisionId ===
+          source.revisionId,
+      )
+    )
+      args.sources = failed.sources;
   }
 
   /** Creative work: targets, sources and inputs from the subjects the items name. */
@@ -1854,7 +1926,7 @@ class Filler {
     if (args.operation === "image")
       args.sources = await this.ownPages(args, all);
     // #251, Book C: when the story lock holds an accepted current manuscript and a
-    // reviewed target cites it, include that exact revision in sources (even if the
+    // reviewed target was made from it, include that exact revision in sources (even if the
     // Manager also cited the target itself, named it by subject ID, or passed an older
     // manuscript revision) so the reviewer's lockedText rule sees the words it compares.
     const locked = request ? null : lockedManuscript(this.store.production);
@@ -1878,14 +1950,14 @@ class Filler {
           )
           .map((s) => s.revisionId);
         await this.load(targetRevIds);
-        const citesLocked = targetRevIds.some((revId) =>
-          (this.read.get(revId)?.sources ?? []).some(
-            (source) =>
-              source.artifactId === locked.artifactId &&
-              source.revisionId === locked.revisionId,
+        const fromLocked = targetRevIds.some((revId) =>
+          madeFromLocked(
+            this.store.production,
+            locked,
+            this.read.get(revId) ?? {},
           ),
         );
-        if (citesLocked) {
+        if (fromLocked) {
           const [lockedTuple] = (await this.cite([locked], "sources")) as {
             artifactId: string;
             revisionId: string;
