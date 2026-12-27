@@ -1128,16 +1128,25 @@ class Filler {
               : null;
         if (typeof artId === "string" && descIds.has(artId)) cited.splice(i, 1);
       }
-      await this.load(
-        castSubjects
-          .map(
-            (s) =>
-              (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
-                ?.currentRevisionId,
-          )
-          .filter((id): id is string => typeof id === "string"),
-      );
-      const existing = castSubjects.map((subject) => {
+      const rosterId = bookArtifact("roster")?.currentRevisionId;
+      await this.load([
+        rosterId,
+        ...castSubjects.map(
+          (s) =>
+            (s.artifacts ?? []).find((a: Obj) => a.kind === "description")
+              ?.currentRevisionId,
+        ),
+      ]);
+      const roster = rosterId && this.read.get(rosterId)?.content;
+      // One with an accepted description that the roster leaves out was taken out by an
+      // earlier change: the writer names all it is given, so it would come back (#251).
+      const removed = (s: Obj) =>
+        roster?.subjectIds?.includes(s.id) === false &&
+        (s.artifacts ?? []).some(
+          (a: Obj) => a.kind === "description" && a.acceptedRevisionId,
+        );
+      const inBook = castSubjects.filter((s) => !removed(s));
+      const existing = inBook.map((subject) => {
         const desc = (subject.artifacts ?? []).find(
           (a: Obj) => a.kind === "description",
         );

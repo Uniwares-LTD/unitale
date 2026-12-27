@@ -226,9 +226,9 @@ ignored; unregistered subjects and a stale explicitly selected roster source fai
 cast or locations is made again after a story change, a roster or description it leaves
 out keeps its content in a new revision made from the current sources, and the app indexes
 a new subject it names (#251). A subject an earlier change took off the roster does not
-rejoin only because it is described again. A change asked only of some of the rostered
-subjects never keeps one of them as it was: in a cast made afresh,
-`constraints.mustDescribe` names them. The raw child delta remains unchanged in
+rejoin only because it is described again, and the writer is not given it until a roster
+lists it again. A change asked only of some of the rostered subjects never keeps one of
+them as it was: in a cast made afresh, `constraints.mustDescribe` names them. The raw child delta remains unchanged in
 work retention; the saved revision/hash describe the combined roster. Initial roster
 work may publish its observed descriptions after their stable subjects are indexed.
 These are guarded writes using existing fields; the JSON example and both diagrams
