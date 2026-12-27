@@ -6,6 +6,31 @@ type Obj = Record<string, any>;
 const isObj = (value: unknown): value is Obj =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** One subject as the Manager sees it. The app bounds the index by this size. */
+export function indexView(subject: Obj): Obj {
+  return {
+    id: subject.id,
+    kind: subject.kind,
+    label: subject.label,
+    pageRole: subject.pageRole,
+    artifacts: (subject.artifacts ?? []).map((artifact: Obj) => ({
+      id: artifact.id,
+      kind: artifact.kind,
+      saved: typeof artifact.currentRevisionId === "string",
+      accepted:
+        artifact.acceptedRevisionId == null
+          ? null
+          : artifact.acceptedRevisionId === artifact.currentRevisionId
+            ? "current"
+            : "older",
+      // Made from an older version of these artifacts: revise or revalidate it first.
+      ...(Array.isArray(artifact.madeFromOlder) && artifact.madeFromOlder.length
+        ? { madeFromOlder: artifact.madeFromOlder }
+        : {}),
+    })),
+  };
+}
+
 /**
  * What the Manager reads (#64 P1b). The guard and the fills keep every fact; the Manager
  * sees only what it chooses with: no hashes, bindings, fences or document handles (the app
@@ -48,28 +73,7 @@ export function managerView(context: Obj): Obj {
     stageLocks: context.stageLocks,
     retryPolicy: context.retryPolicy,
     production: context.production,
-    index: index.map((subject) => ({
-      id: subject.id,
-      kind: subject.kind,
-      label: subject.label,
-      pageRole: subject.pageRole,
-      artifacts: (subject.artifacts ?? []).map((artifact: Obj) => ({
-        id: artifact.id,
-        kind: artifact.kind,
-        saved: typeof artifact.currentRevisionId === "string",
-        accepted:
-          artifact.acceptedRevisionId == null
-            ? null
-            : artifact.acceptedRevisionId === artifact.currentRevisionId
-              ? "current"
-              : "older",
-        // Made from an older version of these artifacts: revise or revalidate it first.
-        ...(Array.isArray(artifact.madeFromOlder) &&
-        artifact.madeFromOlder.length
-          ? { madeFromOlder: artifact.madeFromOlder }
-          : {}),
-      })),
-    })),
+    index: index.map(indexView),
     // The revision to send now while work made from older work remains: the refusal any
     // other work would get, told before it is chosen (staging 2026-12-21, run 23194c5f:
     // the Manager paused, taking the style's stage lock to stop its revision).

@@ -54,6 +54,7 @@ import { readAiModes } from "./ai-modes";
 import { hasTrustedResult, readCallOrigin } from "./call-origins";
 import { renderPlaceholder } from "./placeholder";
 import { lockedManuscript } from "./fills-v2";
+import { indexView } from "./manager-view-v2";
 import { madeFromOlder, reviewLockedPage, reviseAll } from "./staleness-v2";
 import {
   exchangeInserted,
@@ -677,11 +678,15 @@ export function createBookletMcpToolsV2(
             .limit(9)
             .toArray(),
         ]);
-        function bounded<T>(rows: T[], limit: number) {
+        function bounded<T>(
+          rows: T[],
+          limit: number,
+          shown: (row: T) => unknown = (row) => row,
+        ) {
           const selected: T[] = [];
           for (const row of rows.slice(0, limit)) {
-            if (Buffer.byteLength(JSON.stringify([...selected, row])) > 8192)
-              break;
+            const sent = [...selected, row].map(shown);
+            if (Buffer.byteLength(JSON.stringify(sent)) > 8192) break;
             selected.push(row);
           }
           return selected;
@@ -723,6 +728,9 @@ export function createBookletMcpToolsV2(
             })),
           })),
           64,
+          // Its revision IDs never reach the Manager. Counted, they pushed the last pages out
+          // of a book of 15 subjects, and a finished page was made again (#271).
+          indexView,
         );
         // Over the whole book, in book order, so it names what the dispatch refusal would
         // even when the bounded index left the artifact out.
