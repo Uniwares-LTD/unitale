@@ -42,6 +42,17 @@ const paths = (value: unknown, word: string, at = ""): string[] =>
           paths(inner, word, at + "/" + (Array.isArray(value) ? "*" : key)),
         )
       : [];
+/** The work asked of a specialist more than once, under any call name: it is paid twice. */
+const madeTwice = (requests: any[]) => {
+  const work = requests.map((request) =>
+    JSON.stringify(request, (key, value) =>
+      ["callId", "invocationId"].includes(key) ? undefined : value,
+    ),
+  );
+  return requests
+    .filter((_, i) => work.indexOf(work[i]) !== i)
+    .map((request) => request.operation);
+};
 const reasons = (run: { decisions: { reason: string }[]; view: any }) =>
   run.decisions.map((d) => d.reason).join(" > ") + "\n" + run.view.text;
 
@@ -649,6 +660,39 @@ test("booklet fault simulator", async (t) => {
         assert.match(run.view.text, /made no progress/);
       },
       "#423: an unreadable answer is counted, but the stop after 8 steps without progress is never checked",
+    );
+    // Staging, 16 to 27 December: the 7 Runs we have logs of ended this way, after 6 slow steps and 1 error.
+    for (const lost of ["done", "running", "unsaved"] as const)
+      await journey(
+        `a step whose answer is lost does not end the Run (the step is ${lost})`,
+        async () => {
+          const b = await sim.newBook(plan, {
+            lose: (step) => (step % 8 === 0 ? lost : undefined),
+          });
+          const run = await toTheEnd(b);
+          assert.equal(run.end, "complete", reasons(run));
+          assert.deepEqual(run.refusals, []);
+          assert.deepEqual(madeTwice(b.requests), []);
+        },
+        "#425: the Manager's `route` node fails on the missing `next`, so its own way out is never taken",
+      );
+    await journey(
+      "too many lost answers stop the Run cleanly, and Continue finishes the book",
+      async () => {
+        // Every fourth answer: more than the ten resends a Run has.
+        const b = await sim.newBook(plan, {
+          lose: (step) => (step % 4 === 0 ? "done" : undefined),
+        });
+        let run = await b.run();
+        assert.match(run.view.text, /A step did not confirm/);
+        for (let more = 0; more < 4 && run.end !== "complete"; more++) {
+          await b.pressContinue();
+          run = await b.run();
+        }
+        assert.equal(run.end, "complete", reasons(run));
+        assert.deepEqual(madeTwice(b.requests), []);
+      },
+      "#425: the Manager's `route` node fails on the missing `next`, so its own way out is never taken",
     );
     await journey(
       "a book at its text limit has a way to finish",

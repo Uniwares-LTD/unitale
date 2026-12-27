@@ -46,6 +46,7 @@ import {
 import { clearWorkerAccountCache } from "../../src/lib/server/worker-authorization";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
 import { bookletUsageRefresh } from "../../src/lib/server/booklets/usage-v2";
+import { reconcileOneBookletWorkV2 } from "../../src/lib/server/booklets/reconcile-v2";
 import { observeBookletNodeV2 } from "../../src/lib/server/booklets/observations-v2";
 import type { AiJob } from "../../src/lib/server/ai/jobs";
 import { runCode } from "../booklet-compat/guard-compare";
@@ -109,6 +110,12 @@ export type Faults = {
     operation: string;
     request: any;
   }) => string | undefined;
+  /**
+   * The answer to the nth step of a Run is lost: the step passed the tool time limit, and the
+   * app finishes it after the answer was given up, as staging did. "running" sends the next
+   * step while this one still runs; "unsaved" is a step stopped before it saved anything.
+   */
+  lose?: (step: number) => "done" | "running" | "unsaved" | undefined;
   /** Replaces the rule-following decision when it returns one; `rules` makes that one. */
   decide?: (
     context: any,
@@ -401,6 +408,46 @@ export async function startSimulation(t: TestContext) {
       return result;
     }
 
+    let answerLost = false;
+    /**
+     * The worker's readback once a Run has ended: work sent in an answer that was lost
+     * never started, so the app records it as failed and it can be sent again.
+     */
+    async function settleUnstarted() {
+      // Only a lost answer leaves work that never started. Any other is a fault to see.
+      if (!answerLost) return;
+      answerLost = false;
+      const work = db.collection("bookletWork");
+      for (let reads = 0; reads < 20; reads++) {
+        const row = await work.findOne({ status: "dispatching" });
+        if (!row) return;
+        await reconcileOneBookletWorkV2(
+          db,
+          row.reconciliation?.nextAt ?? new Date(),
+          {
+            execution: async (job) => ({
+              kind: "ok",
+              value: {
+                runId: job.runId!,
+                workflowId: managerWorkflowId,
+                status: "failed",
+                outputs: null,
+                usage: {},
+              } as never,
+            }),
+            // A specialist that ran is recorded at once, so only other nodes are left.
+            trace: async (job) => [
+              {
+                type: "node-observation",
+                node: { runId: job.runId!, id: "route-1", nodeId: "route" },
+              } as never,
+            ],
+          },
+        );
+      }
+      assert.fail("Work the ended Run never started stayed dispatching");
+    }
+
     /** One Run, from Create or Continue to its end. */
     async function run(creator: Creator = () => ({ choices: ["continue"] })) {
       runs++;
@@ -409,6 +456,7 @@ export async function startSimulation(t: TestContext) {
       await db
         .collection("aiJobs")
         .updateMany({ status: "running" }, { $set: { status: "succeeded" } });
+      await settleUnstarted();
       await db.collection("aiJobs").insertOne({
         _id: jobId as never,
         uid: "owner",
@@ -453,10 +501,19 @@ export async function startSimulation(t: TestContext) {
       const questions: any[] = [];
       const errors: unknown[] = [];
       let executions = 0;
+      let steps = 0;
+      const late: Promise<unknown>[] = [];
       const handlers: Handlers = {
         async tool(node) {
           if (node.toolName === "booklet_exchange_v2") {
-            const result = await call(
+            const lost = faults.lose?.(++steps);
+            // As Dify gives it to the graph: a node that succeeded, with no `next`.
+            const noAnswer = {
+              text: "Tool execution timeout. Request ID: " + randomUUID(),
+            };
+            if (lost) answerLost = true;
+            if (lost === "unsaved") return noAnswer;
+            const answer = call(
               {
                 request: node.params.request,
                 decision: node.params.decision,
@@ -465,10 +522,17 @@ export async function startSimulation(t: TestContext) {
               },
               token,
             );
+            if (lost === "running")
+              late.push(answer.catch((error) => errors.push(error)));
+            else await answer;
+            if (lost) return noAnswer;
+            const result = await answer;
             const reply = result.structuredContent;
             if (reply.refusal) refusals.push(reply.refusal);
             return {
               structured: reply,
+              // Empty beside structured content (1,632 of 1,632 answers read on staging).
+              text: "",
               files: ((result.content ?? []) as { type: string }[])
                 .filter((part) => part.type === "image")
                 .map((_, i) => ({ id: "file-" + i, related_id: "file-" + i })),
@@ -488,7 +552,7 @@ export async function startSimulation(t: TestContext) {
             .findOne({ _id: jobId as never }))!;
           const session = client.startSession();
           try {
-            await session.withTransaction(async () =>
+            const recorded = await session.withTransaction(async () =>
               observeBookletNodeV2(
                 db,
                 job,
@@ -509,6 +573,7 @@ export async function startSimulation(t: TestContext) {
                 session,
               ),
             );
+            assert.ok(recorded, "The app did not record " + node.id);
           } finally {
             await session.endSession();
           }
@@ -628,7 +693,9 @@ export async function startSimulation(t: TestContext) {
         { execution_ready: "true" },
         { context: token },
       );
-      const outputs = await sim.run(handlers);
+      const outputs = await sim
+        .run(handlers)
+        .finally(() => Promise.allSettled(late));
       if (errors.length) throw errors[0];
       await bookletUsageRefresh.settled();
       const view = JSON.parse(String(outputs.result));
