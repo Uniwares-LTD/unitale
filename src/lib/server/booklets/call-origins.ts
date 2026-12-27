@@ -40,7 +40,7 @@ export type CallOrigin = z.infer<typeof callOriginSchema>;
 type CallIdentity = Pick<WorkV2, "ownerId" | "productionId" | "callId">;
 const originGroup = "bookletCallOrigins";
 const origins = (db: Db) => db.collection<CallOrigin>(originGroup);
-const originId = (call: CallIdentity) =>
+export const originId = (call: CallIdentity) =>
   fingerprint([call.ownerId, call.productionId, call.callId, "origin"]);
 /** Evidence that the app made this result itself. Never a native trace. */
 export const simulatedEvidenceId = (call: CallIdentity) =>

@@ -4,13 +4,18 @@ import {
   type Collection,
   type Db,
   type Document,
+  MongoClientBulkWriteError,
+  MongoServerError,
 } from "mongodb";
 import {
   clearWorkReads,
   copyStored,
+  matches,
+  project,
   readWorkCursor,
   readWorkOnce,
   rememberInserted,
+  withoutSession,
   workReads,
   type WorkReads,
 } from "./session-work";
@@ -74,9 +79,103 @@ type ExchangeState = {
   work: WorkReads;
   /** Reads remembered for this attempt (`exchangeRead`). */
   reads: Reads;
+  /**
+   * Whole rows this attempt has read, by collection and `_id`; null when no such row
+   * exists. A write to the collection drops them (`knownRow`).
+   */
+  rows: Map<string, Map<string, Document | null>>;
   /** Revisions and assessments this attempt inserted, oldest first. */
   inserted: Map<string, Document[]>;
+  /**
+   * Inserts not sent yet, oldest first (`exchangeTransaction`); undefined where nobody
+   * would send them, so every insert is sent at once.
+   */
+  pending?: { collection: string; document: Document }[];
+  /** The last send of them, which every later read waits for. */
+  sending?: Promise<void>;
 };
+/**
+ * Collections whose rows an exchange only adds. Nothing in it needs their insert before
+ * it commits, so they are sent together. A read or another write of one of them sends
+ * all that wait first.
+ */
+const addOnly = new Set([
+  "bookletRevisions",
+  "bookletAssessments",
+  "bookletAcceptances",
+  "bookletCallOrigins",
+  "bookletRepositoryWrites",
+]);
+
+/** Sends every waiting insert, after the send before it. */
+function sendInserts(
+  db: Db,
+  session: ClientSession,
+  state: ExchangeState,
+): Promise<void> {
+  if (!state.pending?.length) return state.sending ?? Promise.resolve();
+  const send = () => sendWaiting(db, session, state);
+  return (state.sending = state.sending ? state.sending.then(send) : send());
+}
+
+/** One command for all that wait, in the order they were made. */
+async function sendWaiting(
+  db: Db,
+  session: ClientSession,
+  state: ExchangeState,
+) {
+  const waiting = state.pending;
+  if (!waiting?.length) return;
+  state.pending = [];
+  try {
+    await db.client.bulkWrite(
+      waiting.map(({ collection, document }) => ({
+        name: "insertOne" as const,
+        namespace: db.databaseName + "." + collection,
+        document,
+      })),
+      { session },
+    );
+  } catch (error) {
+    if (!(error instanceof MongoClientBulkWriteError)) throw error;
+    // The driver hides the server's error in this one, with the label that makes
+    // `withTransaction` run a collided transaction again.
+    if (error.cause instanceof MongoServerError) throw error.cause;
+    const [refused] = error.writeErrors.values();
+    throw refused
+      ? new MongoServerError({ message: refused.message, code: refused.code })
+      : error;
+  }
+}
+
+/** The cursor's reads, each after the inserts that wait have been sent. */
+function afterInserts<C extends object>(
+  cursor: C,
+  send: () => Promise<void>,
+): C {
+  const proxy: C = new Proxy(cursor, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === Symbol.asyncIterator)
+        return async function* () {
+          await send();
+          yield* target as unknown as AsyncIterable<unknown>;
+        };
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (
+          ["toArray", "next", "hasNext", "tryNext", "forEach"].includes(
+            property as string,
+          )
+        )
+          return send().then(() => value.apply(target, args));
+        const result = value.apply(target, args);
+        return result === target ? proxy : result;
+      };
+    },
+  });
+  return proxy;
+}
 // Operations that return a cursor: a staged production cannot be written before them.
 const cursors = new Set(["find", "aggregate"]);
 
@@ -115,6 +214,7 @@ function flush(state: ExchangeState): Promise<void> {
 }
 
 function boundCollection<T extends Document>(
+  db: Db,
   collection: Collection<T>,
   session: ClientSession,
   state: ExchangeState,
@@ -133,7 +233,10 @@ function boundCollection<T extends Document>(
         args[at] = { ...options, session };
         const name = property as string;
         // Any write to a collection drops what the exchange remembered of it.
-        if (writes.has(name)) state.reads.delete(collection.collectionName);
+        if (writes.has(name)) {
+          state.reads.delete(collection.collectionName);
+          state.rows.delete(collection.collectionName);
+        }
         if (collection.collectionName === "bookletWork") {
           // Inside the one transaction only its own writes change what a read returns (#64).
           if (writes.has(name)) {
@@ -186,8 +289,60 @@ function boundCollection<T extends Document>(
             );
           return value.apply(target, args);
         }
-        if (collection.collectionName !== "bookletProductions")
+        if (addOnly.has(collection.collectionName) && state.pending) {
+          const document = args[0] as Document;
+          if (
+            name === "insertOne" &&
+            document._id !== undefined &&
+            !Object.keys(withoutSession(options as Document)).length
+          ) {
+            // A copy, as the driver would have sent it now.
+            state.pending.push({
+              collection: collection.collectionName,
+              document: copyStored(document),
+            });
+            return Promise.resolve({
+              acknowledged: true,
+              insertedId: document._id,
+            });
+          }
+          const send = () => sendInserts(db, session, state);
+          if (cursors.has(name))
+            return afterInserts(value.apply(target, args), send);
+          if (name !== "findOne")
+            return send().then(() => value.apply(target, args));
+        }
+        if (name === "findOne") {
+          const known = knownRow(
+            state,
+            collection.collectionName,
+            args[0] as Document | undefined,
+            args[1] as Document,
+          );
+          if (known !== undefined) return Promise.resolve(known);
+        }
+        if (collection.collectionName !== "bookletProductions") {
+          const id = (args[0] as Document | undefined)?._id;
+          if (
+            name === "findOne" &&
+            typeof id === "string" &&
+            !Object.keys(withoutSession(args[1] as Document)).length
+          ) {
+            const rows = rowsOf(state, collection.collectionName);
+            return (async () => {
+              await sendInserts(db, session, state);
+              const found = (await value.apply(target, args)) as Document;
+              // A write meanwhile dropped `rows`, so nothing stale is kept.
+              if (found) rows.set(id, copyStored(found));
+              return found;
+            })();
+          }
+          if (name === "findOne" && addOnly.has(collection.collectionName))
+            return sendInserts(db, session, state).then(() =>
+              value.apply(target, args),
+            );
           return value.apply(target, args);
+        }
         if (cursors.has(name)) {
           if (state.staged)
             throw new Error(
@@ -209,6 +364,113 @@ function boundCollection<T extends Document>(
   });
 }
 
+function rowsOf(state: ExchangeState, collection: string) {
+  const rows = state.rows.get(collection) ?? new Map<string, Document | null>();
+  state.rows.set(collection, rows);
+  return rows;
+}
+
+/**
+ * The answer to a `findOne` that names a row this attempt already holds by its `_id`:
+ * the transaction reads one snapshot, so only its own writes, which drop the row, could
+ * change it. The rest of the filter is checked on the row. `undefined`: ask the database.
+ */
+function knownRow(
+  state: ExchangeState,
+  collection: string,
+  filter: Document | undefined,
+  options: Document | undefined,
+): Document | null | undefined {
+  // A production with an unwritten save is written before it is read (`flush`).
+  if (collection === "bookletProductions" && (state.staged || state.flushing))
+    return undefined;
+  const id = filter?._id;
+  if (typeof id !== "string") return undefined;
+  const row = state.rows.get(collection)?.get(id);
+  if (row === undefined) return undefined;
+  const rest = withoutSession(options);
+  if (Object.keys(rest).some((name) => name !== "projection")) return undefined;
+  if (row === null) return null;
+  const match = matches(row, filter!);
+  if (match === undefined) return undefined;
+  if (!match) return null;
+  const shown = project(row, rest.projection);
+  return shown === undefined ? undefined : copyStored(shown);
+}
+
+/** What `readAhead` fetches: rows by `_id`, and work rows by their unique identity. */
+export type Ahead = {
+  /** The production; its book comes with it. */
+  productionId: string;
+  rows: { collection: string; id: string }[];
+  work: { ownerId: string; callIds: string[] };
+};
+
+/**
+ * Read the rows a transaction is known to need in one command, before anything asks for
+ * them one by one. Each command waits for a whole trip to the database, and a session
+ * runs one at a time, so ten reads by id cost ten trips. The command runs on the same
+ * session and snapshot as the reads it replaces, and every read still runs its own
+ * filter and checks on the row, ownership included. A row that is not listed, or a
+ * filter that cannot be checked here, is read as before.
+ */
+export async function readAhead(db: Db, ahead: Ahead) {
+  const state = (db as Db & { [memo]?: ExchangeState })[memo];
+  if (!state) return;
+  const { productionId, work } = ahead;
+  // `$lookup`, because a transaction refuses `$unionWith`.
+  const [found] = await db
+    .collection("bookletProductions")
+    .aggregate<{ production: Document; book: Document[] } & Document>([
+      { $match: { _id: productionId } },
+      { $project: { _id: 0, production: "$$ROOT" } },
+      {
+        $lookup: {
+          from: "bookletBooks",
+          localField: "production.bookletId",
+          foreignField: "_id",
+          as: "book",
+        },
+      },
+      ...ahead.rows.map(({ collection, id }, n) => ({
+        $lookup: {
+          from: collection,
+          pipeline: [{ $match: { _id: id } }],
+          as: "row" + n,
+        },
+      })),
+      ...(work.callIds.length
+        ? [
+            {
+              $lookup: {
+                from: "bookletWork",
+                pipeline: [
+                  {
+                    $match: {
+                      ownerId: work.ownerId,
+                      productionId,
+                      callId: { $in: work.callIds },
+                    },
+                  },
+                ],
+                as: "work",
+              },
+            },
+          ]
+        : []),
+    ])
+    .toArray();
+  // No such production: the reads that follow say so, each with its own refusal.
+  if (!found) return;
+  rowsOf(state, "bookletProductions").set(productionId, found.production);
+  for (const book of found.book)
+    rowsOf(state, "bookletBooks").set(String(book._id), book);
+  ahead.rows.forEach(({ collection, id }, n) =>
+    rowsOf(state, collection).set(id, found["row" + n][0] ?? null),
+  );
+  for (const row of found.work ?? []) rememberInserted(state.work, row);
+}
+
 /**
  * A view of `db` whose every collection operation runs on `session`. The booklet
  * exchange (#64) runs the existing repository and tool code on it, so all of a turn's
@@ -220,6 +482,7 @@ export function sessionDb(db: Db, session: ClientSession): Db {
   const state: ExchangeState = {
     work: workReads(),
     reads: new Map(),
+    rows: new Map(),
     inserted: new Map(),
   };
   return new Proxy(db, {
@@ -229,7 +492,12 @@ export function sessionDb(db: Db, session: ClientSession): Db {
       const value = Reflect.get(target, property, receiver);
       if (property === "collection")
         return (name: string, options?: object) =>
-          boundCollection(target.collection(name, options), session, state);
+          boundCollection(
+            target,
+            target.collection(name, options),
+            session,
+            state,
+          );
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
@@ -277,6 +545,25 @@ export async function plainTransaction<T>(
   } finally {
     await session.endSession();
   }
+}
+
+/**
+ * One exchange's transaction: `effect` runs on a session-bound view of `db`
+ * (`sessionDb`), and the records it only adds are sent together before the commit. Each
+ * attempt starts with nothing remembered and nothing waiting.
+ */
+export function exchangeTransaction<T>(
+  db: Db,
+  effect: (bound: Db, session: ClientSession) => Promise<T>,
+): Promise<T> {
+  return plainTransaction(db, async (session) => {
+    const view = sessionDb(db, session);
+    const state = (view as Db & { [memo]: ExchangeState })[memo];
+    state.pending = [];
+    const result = await effect(view, session);
+    await sendInserts(db, session, state);
+    return result;
+  });
 }
 
 /** The exchange session `db` is bound to, if any. */
