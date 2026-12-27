@@ -1153,7 +1153,8 @@ a time, so each one waits for a whole trip to the database. On staging the trans
   check is asked of the database;
 - sends the records it only adds (revisions, assessments, acceptances, call origins and
   its receipt) in one `bulkWrite` before the commit, or before anything reads those
-  collections (`exchangeTransaction`). This needs MongoDB 8.0;
+  collections (`exchangeTransaction`). This needs MongoDB 8.0. The production's last save
+  goes in the same command;
 - waits up to one second for the production's running usage refresh, whose write would
   otherwise make the database refuse the transaction and run all of it again.
 

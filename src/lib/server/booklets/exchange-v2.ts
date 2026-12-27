@@ -1212,7 +1212,8 @@ export function bookletExchangeToolV2(deps: {
       );
       const prior = await receipts.findOne({ _id: key });
       const done = (result: Stored) => {
-        // closeExchange writes the production its saves staged; none is left unwritten.
+        // closeExchange closes the production its saves staged, and the transaction writes
+        // it at its end; none is left unwritten.
         if (exchangeProduction(bound).staged())
           throw new Error("A booklet exchange left its production unwritten.");
         return {
