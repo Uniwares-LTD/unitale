@@ -88,7 +88,8 @@ in the snapshot's currency) and `readAt`. A dispatch adds its call to `textCalls
 `bookletWork`, `aiUsage`, `runEvents` and `aiJobs` and stored over an older `readAt`,
 without moving `version`: all of them if `version` is unchanged, otherwise all but the
 call counts. A running production without `usage` is
-aggregated as before until that first read fills it. The dispatch check uses the exact
+aggregated as before until that first read fills it; Continue removes it, so a new Run
+starts from the records. The dispatch check uses the exact
 text and image call counts and the stored cost, step and elapsed totals, which can lag by
 the calls whose records arrive after the last read, so a cost limit may be passed by that
 booklet's calls in flight (D21). The context an exchange returns still reads its work
