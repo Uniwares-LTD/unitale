@@ -1118,8 +1118,11 @@ export function consumeRefusal(
     (x: Obj) =>
       x.action === action && x.requestHash === get(pending, "requestHash"),
   );
+  // Used-up corrections keep their own rows, so other refusals never hide the eighth (#251).
+  const rest = prior.filter((x: Obj) => x !== hit);
   const refusals = [
-    ...prior.filter((x: Obj) => x !== hit).slice(-7),
+    ...rest.filter((x: Obj) => !settledByAsking(x)).slice(-7),
+    ...rest.filter(settledByAsking).slice(-7),
     {
       action,
       requestHash: get(pending, "requestHash"),

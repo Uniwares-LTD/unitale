@@ -213,6 +213,19 @@ export function QuestionChangeQuote({
   };
   const { asked } = state;
   const decline = onDecline && asked ? () => onDecline(asked.reply) : undefined;
+  // Beside it, a way back: the typed words stay, to reword or to choose an answer (#251).
+  const back = (width = "") =>
+    decline && (
+      <Button
+        type="button"
+        variant="outline"
+        className={`min-h-(--control-touch-sm) ${width}`}
+        disabled={state.starting}
+        onClick={state.cancel}
+      >
+        {t("m19766ed6ccb2")}
+      </Button>
+    );
   const missing = quote ? quote.credits - quote.available : 0;
   if (state.soldOut)
     return (
@@ -231,6 +244,7 @@ export function QuestionChangeQuote({
         >
           {t("m0c58a776bd06")}
         </Button>
+        {back("w-full")}
       </div>
     );
   if (!quote && !problem) return null;
@@ -302,6 +316,7 @@ export function QuestionChangeQuote({
               >
                 {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
+              {back("w-full")}
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -322,6 +337,7 @@ export function QuestionChangeQuote({
               >
                 {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
               </Button>
+              {back()}
             </div>
           )}
         </>
