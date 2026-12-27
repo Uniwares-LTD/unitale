@@ -2740,6 +2740,62 @@ test("a cover is drawn beside the references of the characters its specification
   ]);
 });
 
+test("manuscript:write is not given a character an earlier change took out of the book", async () => {
+  const roster = revision("rev-roster-less", "book-roster", "book", {
+    kind: "roster",
+    subjectIds: ["nour"],
+  });
+  rows.push(roster);
+  try {
+    const dog = artifact(
+      "char-dog-description",
+      "description",
+      "rev-nour-desc",
+    );
+    const write = await fillAction(
+      "service",
+      {
+        service: "manuscript",
+        callId: "ms-write-less",
+        operation: "write",
+        items: [{ targetId: "book" }],
+      },
+      Object.assign(store(), {
+        production: {
+          ...production,
+          subjects: [
+            ...production.subjects,
+            {
+              id: "book",
+              kind: "book",
+              artifacts: [
+                artifact("book-roster", "roster", "rev-roster-less"),
+                artifact("book-manuscript", "manuscript"),
+              ],
+            },
+            // Taken out: its accepted description stays saved, the roster leaves it out.
+            {
+              id: "dog",
+              kind: "character",
+              label: "Rex",
+              artifacts: [
+                { ...dog, acceptedRevisionId: dog.currentRevisionId },
+              ],
+            },
+            // Added and not described yet: no roster can list it.
+            { id: "new-char", kind: "character", label: "Pip", artifacts: [] },
+          ],
+        },
+      }),
+    );
+    const ids = write.items[0].input.existingSubjects.map((s: any) => s.id);
+    assert.ok(!ids.includes("dog"));
+    assert.ok(ids.includes("nour") && ids.includes("new-char"));
+  } finally {
+    rows.splice(rows.indexOf(roster), 1);
+  }
+});
+
 test("manuscript:write receives existing descriptions as input (never sources) and reconcile_characters adds manuscript", async () => {
   const msRev = revision("rev-ms-a1", "book-manuscript", "book", {
     kind: "manuscript",
