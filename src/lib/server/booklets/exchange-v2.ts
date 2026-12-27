@@ -922,7 +922,14 @@ export function bookletExchangeToolV2(deps: {
       facts = needsFacts
         ? ((await effects.context(
             { aiModeProtocol: 1 },
-            outside(before!),
+            {
+              ...outside(before!),
+              // The checks never read the review list. A question's size check does: it
+              // reuses these facts as the Manager's text.
+              skipReviews: !actions.some(
+                (item) => item.action === "request_human",
+              ),
+            },
           )) as Obj)
         : null;
       if (
