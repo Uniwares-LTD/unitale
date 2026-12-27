@@ -262,7 +262,9 @@ function indexOf(production: Obj) {
  * 17 of 62 decisions). The app names them after their subject and kind. Only for a subject
  * that exists (a new character's or place's IDs come from its proposal) and only when the
  * Manager registered no targets; an artifact an earlier action of the decision indexes is
- * listed. `origin` is the position in the Manager's decision, null for the app's index.
+ * listed. A whole-book review reads the page list, so a book without a saved one gets it
+ * indexed and saved first (#271: six new books on staging lost a turn to that refusal).
+ * `origin` is the position in the Manager's decision, null for the app's actions.
  */
 export function withAppIndexes(
   subjects: Obj[],
@@ -330,6 +332,47 @@ export function withAppIndexes(
       if (missing.length)
         out.push({
           item: { action: "index", subjects: [], artifacts: missing },
+          origin: null,
+        });
+    }
+    const book = subjects.find((s) => s?.kind === "book");
+    if (
+      item?.action === "service" &&
+      item.service === "quality-reviewer" &&
+      item.operation === "whole_book" &&
+      book
+    ) {
+      const kind = "book-manifest";
+      const own = (Array.isArray(book.artifacts) ? book.artifacts : []).find(
+        (a: Obj) => a.kind === kind,
+      );
+      const before = out.map((entry) => entry.item).filter(isObj);
+      const indexed = before
+        .flatMap((i) =>
+          i.action === "index" && Array.isArray(i.artifacts) ? i.artifacts : [],
+        )
+        .find((a) => isObj(a) && a.subjectId === book.id && a.kind === kind);
+      const artifactId = own?.id ?? indexed?.artifactId ?? kind;
+      const saved =
+        own?.currentRevisionId ||
+        before.some(
+          (i) => i.action === "save_revision" && i.artifactId === artifactId,
+        );
+      if (!saved && !own && !indexed && !ids.has(artifactId)) {
+        listed.add(book.id + "\u0000" + kind);
+        ids.add(artifactId);
+        out.push({
+          item: {
+            action: "index",
+            subjects: [],
+            artifacts: [{ subjectId: book.id, artifactId, kind }],
+          },
+          origin: null,
+        });
+      }
+      if (!saved)
+        out.push({
+          item: { action: "save_revision", artifactId, content: { kind } },
           origin: null,
         });
     }

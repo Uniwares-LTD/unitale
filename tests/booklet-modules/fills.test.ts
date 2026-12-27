@@ -2424,6 +2424,62 @@ test("a service writing an artifact index lacks gets the app's index just before
   ]);
 });
 
+test("a whole-book review without a page list gets it indexed and saved just before it", () => {
+  const book = (
+    artifacts: { id: string; kind: string; currentRevisionId?: string }[],
+  ) => [{ id: "book", kind: "book", artifacts }];
+  const review = {
+    action: "service",
+    service: "quality-reviewer",
+    operation: "whole_book",
+    items: [{ input: { pageIds: ["page-1"] } }],
+  };
+  const index = {
+    action: "index",
+    subjects: [],
+    artifacts: [
+      {
+        subjectId: "book",
+        artifactId: "book-manifest",
+        kind: "book-manifest",
+      },
+    ],
+  };
+  const save = {
+    action: "save_revision",
+    artifactId: "book-manifest",
+    content: { kind: "book-manifest" },
+  };
+  assert.deepEqual(withAppIndexes(book([]), [review]), [
+    { item: index, origin: null },
+    { item: save, origin: null },
+    { item: review, origin: 0 },
+  ]);
+  // Saved already, or saved earlier in the decision: the Manager's own actions stand.
+  const list = { id: "list", kind: "book-manifest" };
+  assert.equal(
+    withAppIndexes(book([{ ...list, currentRevisionId: "r1" }]), [review])
+      .length,
+    1,
+  );
+  assert.equal(withAppIndexes(book([]), [index, save, review]).length, 3);
+  // Listed but never saved, as after a refused save: only the save is added.
+  assert.deepEqual(withAppIndexes(book([list]), [review]), [
+    { item: { ...save, artifactId: "list" }, origin: null },
+    { item: review, origin: 0 },
+  ]);
+  assert.deepEqual(withAppIndexes(book([]), [index, review]), [
+    { item: index, origin: 0 },
+    { item: save, origin: null },
+    { item: review, origin: 1 },
+  ]);
+  // Any other review adds nothing.
+  assert.equal(
+    withAppIndexes(book([]), [{ ...review, operation: "image" }]).length,
+    1,
+  );
+});
+
 test("G: a manifest's pages follow the layout's order with the cover first, and its sources fill each assetId", async () => {
   const pictureOf = (n: string) => ({
     kind: "page-image",
