@@ -714,7 +714,10 @@ while the stored retry policy for its category allows, and a retry is a new regi
 with a new callId; a failed earlier attempt needs no correction metadata. The app decides what
 is a retry (staging 2026-12-21): the same request as failed, retryable work is its retry, and
 `retryOf` is stored as that work's callId whatever the Manager sent; a changed request is new
-work, with `retryOf` dropped. Context `work[]` rows name their retry in `retriedAs`. Context `work[]`
+work, with `retryOf` dropped. When `retryOf` names failed text work that returned a result, and
+the request differs from it only in `sources`, the exchange uses that work's own sources if all
+are still current: the Manager is not shown them (#251). Context `work[]` rows name their retry
+in `retriedAs`. Context `work[]`
 rows and the reconcile summary both carry `failureReason`. A specialist that only asked for
 input made nothing and is stored as `partial`; its context `work[]` row carries
 `needs_input: {proposals: 0, limitations}` (three reasons of at most 200 characters), so the

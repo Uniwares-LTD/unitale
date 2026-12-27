@@ -38,6 +38,7 @@ export type FillWork = {
   targetIds: string[];
   sources: { artifactId: string; revisionId: string; contentHash: string }[];
   evidenceIds?: string[];
+  requestPayload?: unknown;
   resultPayload?: unknown;
 };
 /** The stored records the fills read; the exchange binds them to its transaction. */
@@ -825,8 +826,48 @@ class Filler {
       }
       used.add(item.itemId);
     });
+    if (!review) await this.retrySources(args, registration);
     args.registration = registration;
     return args;
+  }
+
+  /**
+   * A retry of the same request reads what the failed call read. The Manager is never shown
+   * that call's sources, and another list makes it other work, refused for a failure that
+   * returned a result (#251). A source changed since, or a new answer, is left as it was sent.
+   */
+  private async retrySources(args: Obj, registration: Obj) {
+    if (
+      typeof registration.retryOf !== "string" ||
+      isObj(registration.correction) ||
+      args.service === "image-executor"
+    )
+      return;
+    const failed = await this.store.work(registration.retryOf);
+    const before = failed?.requestPayload;
+    if (
+      failed?.status !== "failed" ||
+      failed.resultPayload === undefined ||
+      !isObj(before)
+    )
+      return;
+    const request = (of: Obj) =>
+      fingerprint([
+        of.service,
+        of.operation,
+        of.intent,
+        (of.items as Obj[]).map((item) => ({ ...item, itemId: null })),
+        of.constraints?.creatorAnswers ?? null,
+      ]);
+    if (
+      request(before) === request(args) &&
+      failed.sources.every(
+        (source) =>
+          this.artifacts.get(source.artifactId)?.artifact.currentRevisionId ===
+          source.revisionId,
+      )
+    )
+      args.sources = failed.sources;
   }
 
   /** Creative work: targets, sources and inputs from the subjects the items name. */
