@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  boundContents,
   contextLimits,
+  documentBytes,
   excerptOf,
   managerContext,
   answeredBytesMax,
@@ -502,48 +504,108 @@ test("over the cap, the pictures about to be drawn keep their excerpts and the c
   assert.doesNotMatch(context.contextHint, /book-concept|page-/);
 });
 
-test("dropped excerpts leave each picture its asset ID, so it can still be shown (#251)", () => {
+test("a 6-character book over every limit still gives the Manager each picture's asset ID (#251)", () => {
   // Staging, 2026-12-27: a book with four characters lost every excerpt, and the Manager
   // paused because it had no asset ID to show the redrawn character with.
-  const input = bookB();
-  const pictures = ["char-a-reference", "char-b-reference", "page-1-image"];
-  const assetIds = pictures.map((_, n) => String(n).repeat(64));
-  pictures.forEach((id, n) => {
-    const kind = id.endsWith("image") ? "page-image" : "reference";
-    const json = JSON.stringify({
-      kind,
-      asset: { assetId: assetIds[n], sha256: "f".repeat(64) },
+  const byId = new Map<string, unknown>();
+  const assetIds: Record<string, string> = {};
+  const index: any[] = [];
+  const add = (id: string, kind: string, kinds: [string, number][]) => {
+    const artifacts = kinds.map(([name, bytes]) => {
+      const artifact = id + "-" + name;
+      const revision = "r-" + artifact;
+      const picture = name === "reference" || name === "page-image";
+      if (picture)
+        assetIds[artifact] = String(Object.keys(assetIds).length)
+          .padStart(2, "0")
+          .repeat(32);
+      byId.set(
+        revision,
+        picture
+          ? {
+              kind: name,
+              asset: { assetId: assetIds[artifact], sha256: "f".repeat(64) },
+            }
+          : { kind: name, text: "x".repeat(bytes) },
+      );
+      return {
+        id: artifact,
+        kind: name,
+        currentRevisionId: revision,
+        acceptedRevisionId: revision,
+      };
     });
-    input.contents[id] = {
-      kind,
-      revisionId: "r-" + id,
-      bytes: Buffer.byteLength(json),
-      excerpt: json,
-    };
-  });
-  const pad = (bytes: number) => {
-    const work = [...input.work, { callId: "pad", note: "p".repeat(bytes) }];
-    return JSON.parse(managerContext({ ...input, work }));
+    index.push({ id, kind, label: id, pageRole: null, artifacts });
   };
-  const context = pad(9_000);
-  assert.deepEqual(context.contextTrimmed, [
-    "excerpts-cut",
-    "excerpts-dropped",
+  add("book", "book", [
+    ["concept", 1800],
+    ["outline", 2600],
+    ["roster", 900],
+    ["manuscript", 6000],
+    ["style", 1200],
+    ["book-layout", 2400],
   ]);
-  assert.ok(size(context) <= contextLimits.total);
-  for (const [id, entry] of Object.entries(context.contents) as any[]) {
-    const n = pictures.indexOf(id);
-    if (n < 0) assert.ok(!("excerpt" in entry), id);
-    else {
-      assert.ok(entry.excerpt.endsWith(`"assetId":"${assetIds[n]}"`), id);
-      assert.ok(input.contents[id].excerpt.startsWith(entry.excerpt), id);
-    }
+  for (let n = 1; n <= 6; n++)
+    add("char-" + n, "character", [
+      ["description", 1100],
+      ["image-spec", 3000],
+      ["reference", 0],
+    ]);
+  for (let n = 1; n <= 16; n++)
+    add("page-" + n, "page", [
+      ["page-spec", 1500],
+      ["page-image", 0],
+    ]);
+  const artifacts = index.flatMap((subject) => subject.artifacts);
+  const read = (workBytes: number) => {
+    const { contents, omitted } = boundContents(artifacts, byId);
+    const text = managerContext({
+      productionId: "six",
+      version: 1,
+      state: "in-progress",
+      checkpointVersion: 1,
+      checkpoint: { journal: [] },
+      index,
+      contents,
+      contentsOmitted: omitted,
+      work: [{ callId: "work", note: "w".repeat(workBytes) }],
+      latest: null,
+    });
+    return JSON.parse(text);
+  };
+  const shown = (context: any) =>
+    Object.fromEntries(
+      Object.entries(context.contents)
+        .filter(([, entry]: any) => "assetId" in entry)
+        .map(([id, entry]: any) => [id, entry.assetId]),
+    );
+  assert.equal(Object.keys(assetIds).length, 22);
+
+  // Every excerpt dropped, and the context fits.
+  const dropped = read(5_000);
+  assert.ok(dropped.contextTrimmed.includes("excerpts-dropped"));
+  assert.ok(size(dropped) <= contextLimits.total, String(size(dropped)));
+  assert.deepEqual(shown(dropped), assetIds);
+  for (const entry of Object.values(dropped.contents) as any[])
+    assert.ok(!("excerpt" in entry));
+  // A picture has nothing to cut, so it is never listed as cut.
+  for (const id of dropped.excerptsCut ?? []) assert.ok(!(id in assetIds), id);
+
+  // The facts alone pass the cap: that is said, and the asset IDs stay.
+  const over = read(contextLimits.total);
+  assert.equal(over.contextOverCap, true);
+  assert.deepEqual(shown(over), assetIds);
+
+  // The limit on all contents leaves out texts, never a picture.
+  const limit = documentBytes.contents;
+  documentBytes.contents = 8 * 1024;
+  try {
+    const bounded = read(0);
+    assert.ok(bounded.contentsOmitted.includes("page-16-page-spec"));
+    assert.deepEqual(shown(bounded), assetIds);
+  } finally {
+    documentBytes.contents = limit;
   }
-  // When even the asset IDs do not fit without the cut list, they are dropped too, as before.
-  const full = pad(9_000 + contextLimits.total - size(context) + 850);
-  assert.ok(size(full) <= contextLimits.total);
-  assert.equal(full.contextOverCap, undefined);
-  for (const id of pictures) assert.ok(!("excerpt" in full.contents[id]), id);
 });
 
 test("a subject named in undrawn keeps its excerpts though its picture is accepted (#251)", () => {

@@ -3044,8 +3044,10 @@ export function bookletExchangeToolV2(deps: {
           .findOne({ _id: p._id as never, ownerId: p.ownerId })) as Obj | null;
         if (!now) return 0;
         const { contents } = managerView({
-          contents: boundContents(now, await currentRevisions(bound, now))
-            .contents,
+          contents: boundContents(
+            currentArtifacts(now),
+            await currentRevisions(bound, now),
+          ).contents,
         });
         return Math.max(0, escapedBytes(contents) - (sizing.askContents ?? 0));
       }
@@ -3293,33 +3295,6 @@ export function bookletExchangeToolV2(deps: {
       ),
     });
   }
-  /** Contents up to `documentBytes.contents`, in artifact order; the rest are named. */
-  function boundContents(production: Obj, byId: Map<string, unknown>) {
-    const contents: Obj = {};
-    const omitted: string[] = [];
-    let bytes = 0;
-    for (const artifact of currentArtifacts(production)) {
-      const content = byId.get(String(artifact.currentRevisionId));
-      if (content === undefined) continue;
-      // C1: kind, revision, size and the start; the app fills what the excerpt hides.
-      const text = JSON.stringify(content);
-      const entry = {
-        kind: artifact.kind,
-        revisionId: artifact.currentRevisionId,
-        bytes: Buffer.byteLength(text),
-        excerpt: excerptOf(text, contextLimits.excerpt),
-      };
-      const size = Buffer.byteLength(JSON.stringify(entry));
-      if (bytes + size > documentBytes.contents)
-        omitted.push(String(artifact.id));
-      else {
-        bytes += size;
-        contents[String(artifact.id)] = entry;
-      }
-    }
-    return { contents, omitted };
-  }
-
   async function documentFacts(db: Db, production: Obj) {
     const artifacts = (
       Array.isArray(production.subjects) ? production.subjects : []
@@ -3399,7 +3374,10 @@ export function bookletExchangeToolV2(deps: {
             },
           ),
     ]);
-    const { contents, omitted } = boundContents(production, byId);
+    const { contents, omitted } = boundContents(
+      currentArtifacts(production),
+      byId,
+    );
     // C1: a proposal already saved as a current revision is not sent again; its status and
     // reference stay.
     const saved = !!latest && byId.origins.has(String(latest.callId));
@@ -3588,13 +3566,39 @@ export function bookletExchangeToolV2(deps: {
 const pictureKinds: readonly string[] = ["reference", "page-image"];
 
 /**
- * #251: a picture's excerpt up to the end of its asset ID. The Manager cites that ID to show
- * the picture to the creator, and nothing else in its context holds it.
+ * Contents up to `documentBytes.contents`, in artifact order; the rest are named. A picture
+ * carries its asset ID in a field of its own instead of an excerpt, so no limit here or in
+ * `managerContext` drops it: the Manager needs it to show the picture (#251).
  */
-function pictureStart(kind: unknown, excerpt: unknown) {
-  return pictureKinds.includes(String(kind))
-    ? (/^.*?"assetId":"[^"]+"/.exec(String(excerpt ?? ""))?.[0] ?? null)
-    : null;
+export function boundContents(artifacts: Obj[], byId: Map<string, unknown>) {
+  const contents: Obj = {};
+  const omitted: string[] = [];
+  let bytes = 0;
+  for (const artifact of artifacts) {
+    const content = byId.get(String(artifact.currentRevisionId));
+    if (content === undefined) continue;
+    // C1: kind, revision, size and the start; the app fills what the excerpt hides.
+    const text = JSON.stringify(content);
+    const assetId = pictureKinds.includes(artifact.kind)
+      ? (content as Obj).asset?.assetId
+      : undefined;
+    const entry = {
+      kind: artifact.kind,
+      revisionId: artifact.currentRevisionId,
+      bytes: Buffer.byteLength(text),
+      ...(assetId
+        ? { assetId }
+        : { excerpt: excerptOf(text, contextLimits.excerpt) }),
+    };
+    const size = Buffer.byteLength(JSON.stringify(entry));
+    if (!assetId && bytes + size > documentBytes.contents)
+      omitted.push(String(artifact.id));
+    else {
+      bytes += size;
+      contents[String(artifact.id)] = entry;
+    }
+  }
+  return { contents, omitted };
 }
 
 /**
@@ -3653,13 +3657,13 @@ export function excerptCutOrder(view: Obj): string[] {
  * under `contextLimits.total` bytes (before
  * escaping): over it, excerpts are cut to 256 bytes one at a time in `excerptCutOrder`
  * until it fits (#251: a cut excerpt of the pictures about to be drawn paused Book B), then
- * dropped (a picture keeps its asset ID while that fits, see `pictureStart`), then an
- * unsaved `latest.result` is named instead of sent. A cut is made only
+ * dropped, then an unsaved `latest.result` is named instead of sent. A cut is made only
  * when it saves more than listing it costs, and a context that cutting every excerpt
  * would fit is never dropped. `excerptsCut` names the artifacts whose excerpt was cut or
  * dropped (when the list fits), and `contextHint` is one fixed sentence about it. The
- * facts the guard needs (usage, state, fences, brief, configuration, indexes) are never
- * trimmed, so a context still over the cap after every step carries `contextOverCap`.
+ * facts the guard needs (usage, state, fences, brief, configuration, indexes) and the
+ * pictures' asset IDs are never trimmed, so a context still over the cap after every step
+ * carries `contextOverCap`.
  */
 export function managerContext(input: Obj) {
   const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -3699,10 +3703,14 @@ export function managerContext(input: Obj) {
     void _hint;
     return rest;
   };
-  const cutEntry = (entry: Obj) => ({
-    ...entry,
-    excerpt: excerptOf(String(entry.excerpt ?? ""), contextLimits.cutExcerpt),
-  });
+  // A picture has no excerpt to cut, only its asset ID.
+  const cutEntry = (entry: Obj) =>
+    "excerpt" in entry
+      ? {
+          ...entry,
+          excerpt: excerptOf(String(entry.excerpt), contextLimits.cutExcerpt),
+        }
+      : entry;
   // One excerpt at a time, least needed first, each only when it saves more than its
   // listing costs.
   const cut: string[] = [];
@@ -3748,18 +3756,16 @@ export function managerContext(input: Obj) {
     context = fits(listed(every, all)) ? listed(every, all) : every;
   }
   if (!fits(context)) {
-    const drop = (pictures: boolean) =>
-      again(
-        {
-          contents: map(({ excerpt, ...entry }) => {
-            const start = pictures ? pictureStart(entry.kind, excerpt) : null;
-            return start ? { ...entry, excerpt: start } : entry;
-          }),
-        },
-        "excerpts-dropped",
-      );
-    drop(true);
-    if (!fits(plain(context))) drop(false);
+    again(
+      {
+        contents: map((entry) =>
+          Object.fromEntries(
+            Object.entries(entry).filter(([key]) => key !== "excerpt"),
+          ),
+        ),
+      },
+      "excerpts-dropped",
+    );
     const dropped = plain(context);
     const ids = Object.keys(contents).filter(
       (id) => String((contents[id] as Obj).excerpt ?? "") !== "",
