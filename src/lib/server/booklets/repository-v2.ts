@@ -46,6 +46,7 @@ import {
   humanRequestInputV2Schema,
   humanRequestV2Schema,
   askedForInputAbout,
+  failedBesideMade,
   keptContent,
   leftOutOfWhole,
   namedBeyondRevision,
@@ -2285,6 +2286,17 @@ export function bookletRepositoryV2(
                   ),
               )
               .map((s) => s.id);
+            // A failed item beside a made one is sent again as new work, as often as a
+            // failed step is retried by itself. Its request may have failed whole before.
+            const failedBeside = history.filter(
+              (previous) =>
+                previous.actionKey !== row.actionKey &&
+                failedBesideMade(previous, subjectIds),
+            );
+            const sendAgain =
+              failedBeside.length <= p.retryPolicy[row.category]
+                ? new Set(failedBeside.map((previous) => previous.actionKey))
+                : new Set<string>();
             const attempts = row.correction
               ? []
               : history.filter(
@@ -2297,6 +2309,7 @@ export function bookletRepositoryV2(
                     !failedBeforeAnswers(previous, row, subjectIds) &&
                     !onlyAskedForInput(previous.resultPayload) &&
                     !askedForInputAbout(previous, subjectIds) &&
+                    !sendAgain.has(previous.actionKey) &&
                     // The same work made afresh, so that it may name the new subject.
                     !(
                       namedBeyondRevision(previous.resultPayload) &&

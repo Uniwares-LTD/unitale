@@ -10,11 +10,12 @@ import { authorizedRun } from "../runs/capabilities";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import { isLiveManagerJob, liveManagerStatuses } from "./live-run";
-import { bookletRepositoryV2 } from "./repository-v2";
+import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { registerBookletWorkV2, bookletReferencesV2Schema } from "./work-v2";
 import {
   askedForInput,
   askedForInputAbout,
+  failedBesideMade,
   keptContent,
   workRegistrationV2Schema,
   artifactKindV2Schema,
@@ -163,6 +164,10 @@ export function workFact(row: WorkV2 & { resultAvailable: boolean }) {
     },
   };
 }
+
+/** What the Manager does about an item that failed beside a made one. */
+const sendFailedItemAgain =
+  "Send only this item again as new work with a fresh callId: do not pause.";
 
 /**
  * The items of a mixed result that made nothing, for the Manager's work row (#251): once a
@@ -866,7 +871,36 @@ export function createBookletMcpToolsV2(
             s.production.subjects,
             at < 0 ? work : work.slice(0, at),
             savedAt,
-          );
+          )?.map((item) => {
+            const owners = s.production.subjects.filter((subject) =>
+              subject.artifacts.some((a) => item.targetIds.includes(a.id)),
+            );
+            const subjectIds = owners.map((subject) => subject.id);
+            // Said only while `beginWork` would let it through: never made before, and
+            // not failed too often under the same funding.
+            return item.status === "failed" &&
+              row.category === "paidLlm" &&
+              row.service !== "quality-reviewer" &&
+              !owners.some((subject) =>
+                subject.artifacts.some(
+                  (a) => item.targetIds.includes(a.id) && a.currentRevisionId,
+                ),
+              ) &&
+              work.filter(
+                (other) =>
+                  other.service === row.service &&
+                  other.operation === row.operation &&
+                  other.correctionRootId ===
+                    correctionRootOf(
+                      s.production._id,
+                      other,
+                      s.production.revisionChargeId ?? "platform",
+                    ) &&
+                  failedBesideMade(other, subjectIds),
+              ).length <= s.production.retryPolicy.paidLlm
+              ? { ...item, recovery: sendFailedItemAgain }
+              : item;
+          });
           return { ...workFact(row), ...(unmade ? { unmade } : {}) };
         };
         const workFacts = bounded(
