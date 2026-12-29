@@ -31,6 +31,7 @@ import {
   type BookletChangeLocks,
   type BookletHistory,
   type BookletConversation,
+  type BookletBalance,
   type BookletEntry,
   type BookletReplyResult,
   type BookletFinishResult,
@@ -1891,6 +1892,17 @@ export function bookletApplication(
       return {
         package: item?.available ? item : null,
         packages,
+        availableCredits: (await readWallet(db, actor.uid, { actor }))
+          .available,
+      };
+    },
+
+    /** The owner's available credits alone (#251). The page asks once per visit and
+     * per new Run, never from the conversation's polling: credits are spent only
+     * when a book, a change or a new version starts, and each starts a Run. */
+    async balance(): Promise<BookletBalance> {
+      requireModule("booklets");
+      return {
         availableCredits: (await readWallet(db, actor.uid, { actor }))
           .available,
       };
