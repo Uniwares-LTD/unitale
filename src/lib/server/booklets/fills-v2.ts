@@ -1366,9 +1366,10 @@ class Filler {
         };
         if (isObj(row?.content)) {
           // A rename changes the description, never the label: the name is sent even when
-          // the description is stale, or the writer would go back to the first name (#251).
+          // the description is stale, and in place of the label, or the writer would go
+          // back to the first name (#251).
           if (typeof row.content.name === "string")
-            base.name = row.content.name;
+            base.label = base.name = row.content.name;
           if (!stale) base.description = row.content;
         }
         return base;

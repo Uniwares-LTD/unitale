@@ -129,10 +129,10 @@ export function checkReadiness(root) {
   }
   warnings.push(...claudeSettingsWarnings(root));
   if (config.kind === 'consumer') warnings.push(...bootstrapWarnings(root));
+  try { syncStartupHook(root, config, { warnings, changed: [] }); }
+  catch (error) { warnings.push(`Handbook startup hook: ${error.message}`); }
   if (config.kind === 'consumer') {
-    try { syncClaudeRouting(root, config.claudeSessionStartRouting !== false, { warnings, changed: [] }); }
-    catch (error) { warnings.push(`Claude workflow routing: ${error.message}`); }
-    try { syncSessionContract(root, config.agentsSessionContract !== false, { warnings, changed: [] }); }
+    try { syncContractFallback(root, config, { warnings, changed: [] }); }
     catch (error) { warnings.push(`Session contract: ${error.message}`); }
   }
   return { ready: warnings.length === 0, warnings };
@@ -229,7 +229,7 @@ function agentEntry(meta, { shared = false, pilot = false, rules = [] } = {}) {
   ].join('\n') : `Follow the canonical role [${meta.name}](../../.agents/agents/${meta.name}.md).`;
   const text = `---\nname: ${meta.name}\ndescription: ${JSON.stringify(meta.description)}\n${model}tools: Read, Grep, Glob, Bash\n---\n\n${route}\nStay read-only: run only inspection commands; never edit files, commit, push, comment or\nchange issues or project metadata. This reference grants no permissions or authority.\n` +
     // The blank line after the list keeps the managed marker stable under Markdown formatters.
-    (rules.length ? `\nRules copied from "Session and token economy" in \`${routingGuide}\`:\n\n${rules.join('\n')}\n\n` : '');
+    (rules.length ? `\nRules copied from "Session and token economy" in \`${guidanceFile}\`:\n\n${rules.join('\n')}\n\n` : '');
   return text + `<!-- handbook-managed:${sha(text)} -->\n`;
 }
 
@@ -373,30 +373,19 @@ export function syncEntrypoints(root, { write = false, source } = {}) {
   }
   if (config.kind === 'consumer') warnings.push(...bootstrapWarnings(root));
   syncGates(root, { write, source: config.kind === 'consumer' ? source : undefined, warnings, changed });
-  if (config.kind === 'consumer') {
-    // Both default on: the guidance must reach a session without a voluntary read.
-    syncClaudeRouting(root, config.claudeSessionStartRouting !== false, { write, source, warnings, changed });
-    syncSessionContract(root, config.agentsSessionContract !== false, { write, source, warnings, changed });
-  }
+  // Both default on: the guidance must reach a session without a voluntary read.
+  syncStartupHook(root, config, { write, warnings, changed });
+  if (config.kind === 'consumer') syncContractFallback(root, config, { write, warnings, changed });
   return { warnings, changed };
 }
 
-const routingMarker = 'Handbook workflow routing';
-const routingGuide = 'docs/guidance/communication.md';
-const routingLimit = 10000;
-const routingHeading = '## Workflow adherence\n';
-const contractHeading = '## Session contract\n';
-const contractLimit = 1500;
+const guidanceFile = 'docs/guidance/communication.md';
 const economyHeading = '## Session and token economy\n';
-const routingPreamble = `Startup excerpt of ${routingGuide}; read the full guide at the retained Handbook revision.`;
 const guideSection = (text, heading) => text.split(/^(?=#{1,2} )/m).find(part => part.startsWith(heading))?.trim() ?? '';
-const filledSection = (text, heading) => guideSection(text, heading).slice(heading.length).trim().length > 0;
-// Startup context carries an excerpt: session contract, adherence and token economy rules.
-const routingText = guide => [routingPreamble, ...[contractHeading, routingHeading, economyHeading].map(heading => guideSection(guide, heading)).filter(Boolean)].join('\n\n');
-const missingRules = `${routingGuide}: no **In a subagent** rules under Session and token economy; generated agent wrappers omit them.`;
+const missingRules = `${guidanceFile}: no **In a subagent** rules under Session and token economy; generated agent wrappers omit them.`;
 // The "- " rules under **In a subagent**, each joined onto one line.
 export function subagentRules(base) {
-  const guide = path.join(base, routingGuide);
+  const guide = path.join(base, guidanceFile);
   const lines = existsSync(guide) ? guideSection(read(guide), economyHeading).split('\n') : [];
   const start = lines.findIndex(line => line.trim() === '**In a subagent**');
   const rules = [];
@@ -408,35 +397,28 @@ export function subagentRules(base) {
   }
   return rules;
 }
-const validRoutingText = text => typeof text === 'string' && text.length + 1 < routingLimit &&
-  filledSection(text, routingHeading);
 
-function routingHook(section) {
-  // The reviewed routing text is data to a fixed Node program, with no shell expansion.
-  return { hooks: [{ type: 'command', command: 'node', args: [
-    '-e', 'process.stdout.write(Buffer.from(process.argv[2], "base64").toString("utf8") + "\\n")',
-    routingMarker + ':' + sha(section), Buffer.from(section).toString('base64')
-  ] }] };
-}
+// The Session contract is read live: a startup hook prints it from the synchronized Handbook, so a
+// change to the contract needs no change here. AGENTS.md holds only the fallback for a session
+// without that hook, such as another client or a computer without the Handbook.
+export const startupHook = (kind = 'consumer') => ({ hooks: [{ type: 'command', command: 'node',
+  args: ['${CLAUDE_PROJECT_DIR}/scripts/handbook.mjs', 'contract', ...(kind === 'source' ? ['--path', '.'] : [])], timeout: 10 }] });
+export const contractFallback = `## Shared Handbook rules
 
-function routingEntry(entry) {
-  return Array.isArray(entry?.hooks) && entry.hooks.some(hook =>
-    Array.isArray(hook?.args) && hook.args.some(arg => typeof arg === 'string' && arg.startsWith(routingMarker + ':')));
-}
+The Handbook's Session contract is printed at session start. If you do not see it, run the
+repository's \`handbook:check\` script and read "Session contract" in the Handbook's
+\`docs/guidance/communication.md\` before the first action. Delegated agents follow their
+handoff instead. Pushes, PRs, merges, releases, deployments, new issues and access changes need
+the user's explicit approval.`;
+const legacyMarker = 'Handbook workflow routing:';
+// The earlier hook carried a copy of the guide text with its hash; an intact one is replaced.
+const legacyHook = hook => Array.isArray(hook?.args) && hook.args.some(arg => typeof arg === 'string' && arg.startsWith(legacyMarker));
+const intactLegacy = entry => Object.keys(entry).length === 1 && entry.hooks.length === 1 && Object.keys(entry.hooks[0]).length === 3 &&
+  entry.hooks[0].command === 'node' && entry.hooks[0].args.length === 4 && entry.hooks[0].args[0] === '-e' &&
+  entry.hooks[0].args[2] === legacyMarker + sha(Buffer.from(String(entry.hooks[0].args[3]), 'base64').toString('utf8'));
+const contractHook = hook => Array.isArray(hook?.args) && hook.args.some((arg, i) => /scripts[\\/]handbook\.mjs$/.test(arg) && hook.args[i + 1] === 'contract');
 
-function intactRouting(entry) {
-  const encoded = entry?.hooks?.[0]?.args?.[3];
-  if (typeof encoded !== 'string' || encoded.length > routingLimit * 4) return false;
-  const section = Buffer.from(encoded, 'base64').toString('utf8');
-  if (!validRoutingText(section)) return false;
-  const expected = routingHook(section);
-  const hook = entry.hooks[0];
-  return Object.keys(entry).length === 1 && entry.hooks.length === 1 &&
-    Object.keys(hook).length === 3 && hook.type === 'command' && hook.command === 'node' &&
-    JSON.stringify(hook.args) === JSON.stringify(expected.hooks[0].args);
-}
-
-function syncClaudeRouting(root, enabled, { write, source, warnings, changed }) {
+function syncStartupHook(root, { kind, claudeSessionStartRouting }, { write, warnings, changed }) {
   const relative = '.claude/settings.json';
   const target = local(root, relative).target;
   const settings = existsSync(target) ? JSON.parse(read(target)) : {};
@@ -446,31 +428,23 @@ function syncClaudeRouting(root, enabled, { write, source, warnings, changed }) 
   }
   const starts = settings.hooks?.SessionStart ?? [];
   if (!Array.isArray(starts)) { warnings.push(relative + ': SessionStart must be a list.'); return; }
-  const managed = starts.filter(routingEntry);
-  if (managed.some(entry => !intactRouting(entry))) {
-    warnings.push(relative + ': preserved customized Handbook workflow routing hook; reconcile it manually.');
+  const wanted = claudeSessionStartRouting === false ? [] : [startupHook(kind)];
+  const ours = entry => Array.isArray(entry?.hooks) && entry.hooks.some(hook => contractHook(hook) || legacyHook(hook));
+  const managed = starts.filter(ours);
+  if (JSON.stringify(managed) === JSON.stringify(wanted)) return;
+  if (managed.some(entry => JSON.stringify(entry) !== JSON.stringify(startupHook(kind)) && !intactLegacy(entry))) {
+    warnings.push(relative + ': preserved customized Handbook startup hook; reconcile it manually.');
     return;
   }
-  let wanted;
-  if (enabled && source) {
-    const guide = path.join(source, routingGuide);
-    const section = existsSync(guide) ? routingText(read(guide)) : '';
-    if (!validRoutingText(section)) {
-      warnings.push(routingGuide + ': expected a Workflow adherence section under 10000 characters; preserved existing routing.');
-      return;
-    }
-    wanted = routingHook(section);
-  } else if (enabled && !managed.length) {
-    warnings.push(relative + ': run handbook:sync with a reviewed source to install workflow routing.');
+  // An older launcher would answer the hook with a usage error on every start.
+  const launcher = local(root, 'scripts/handbook.mjs').target;
+  if (wanted.length && existsSync(launcher) && !read(launcher).includes('sessionContract')) {
+    warnings.push('scripts/handbook.mjs: copy the current launcher from the Handbook, then sync to install the startup hook.');
     return;
-  } else if (enabled) {
-    wanted = managed[0];
   }
-  if (managed.length === (wanted ? 1 : 0) && (!wanted || JSON.stringify(managed[0]) === JSON.stringify(wanted))) return;
-  warnings.push(relative + ': Handbook workflow routing drift.');
+  warnings.push(relative + ': Handbook startup hook drift.');
   if (!write) return;
-  const next = starts.filter(entry => !routingEntry(entry));
-  if (wanted) next.push(wanted);
+  const next = [...starts.filter(entry => !ours(entry)), ...wanted];
   const hooks = { ...settings.hooks };
   if (next.length) hooks.SessionStart = next;
   else delete hooks.SessionStart;
@@ -483,10 +457,9 @@ function syncClaudeRouting(root, enabled, { write, source, warnings, changed }) 
 
 const contractStart = '<!-- handbook-session-contract:start -->';
 // Blank lines inside the markers keep the block stable under Markdown formatters such as
-// Prettier; earlier blocks without them still match and are rewritten on the next sync.
+// Prettier; blocks without them still match and are rewritten on the next sync.
 const contractBlock = /<!-- handbook-session-contract:start -->\n+([\s\S]*?)\n+<!-- handbook-session-contract:end ([a-f0-9]{64}) -->\n?/;
-// AGENTS.md is the one file every client loads, so the contract is inlined, not linked.
-function syncSessionContract(root, enabled, { write, source, warnings, changed }) {
+function syncContractFallback(root, { agentsSessionContract }, { write, warnings, changed }) {
   const relative = 'AGENTS.md';
   const target = local(root, relative).target;
   if (!existsSync(target)) return;
@@ -496,20 +469,7 @@ function syncSessionContract(root, enabled, { write, source, warnings, changed }
     warnings.push(relative + ': preserved customized Handbook session contract; reconcile it manually.');
     return;
   }
-  let wanted = '';
-  if (enabled) {
-    if (!source) {
-      if (!match) warnings.push(relative + ': run handbook:sync with a reviewed source to install the session contract.');
-      return;
-    }
-    const guide = path.join(source, routingGuide);
-    const section = existsSync(guide) ? guideSection(read(guide), contractHeading) : '';
-    if (!filledSection(section, contractHeading) || section.length > contractLimit) {
-      warnings.push(`${routingGuide}: expected a Session contract section within ${contractLimit} characters; preserved ${relative}.`);
-      return;
-    }
-    wanted = `${contractStart}\n\n${section}\n\n<!-- handbook-session-contract:end ${sha(section)} -->\n`;
-  }
+  const wanted = agentsSessionContract === false ? '' : `${contractStart}\n\n${contractFallback}\n\n<!-- handbook-session-contract:end ${sha(contractFallback)} -->\n`;
   const current = match ? match[0].replace(/\n?$/, '\n') : '';
   if (current === wanted) return;
   warnings.push(relative + ': Handbook session contract drift.');
@@ -519,7 +479,7 @@ function syncSessionContract(root, enabled, { write, source, warnings, changed }
   else if (match) next = text.replace(match[0] + (text.slice(text.indexOf(match[0]) + match[0].length).startsWith('\n') ? '\n' : ''), '');
   else {
     // Keep a byte-order mark and YAML front matter first, then any title heading.
-    const bom = text.startsWith('﻿') ? '﻿' : '';
+    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
     let at = bom.length;
     const front = text.slice(at).match(/^---\n[\s\S]*?\n---\n/);
     if (front) at += front[0].length;

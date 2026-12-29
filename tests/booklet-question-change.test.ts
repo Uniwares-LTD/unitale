@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { NextIntlClientProvider } from "next-intl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,15 +21,32 @@ type Pressable = {
 /** Renders the price and returns its buttons in order, each with what pressing it does. */
 function buttons(
   locale: "en" | "ar",
-  state: { credits?: number; soldOut?: boolean; starting?: boolean },
+  state: {
+    credits?: number;
+    soldOut?: boolean;
+    starting?: boolean;
+    asking?: boolean;
+    refused?: boolean;
+  },
+  corrections = true,
 ) {
   const calls: string[] = [];
+  const reply = {
+    version: 1 as const,
+    kind: "answer" as const,
+    choices: [],
+    text: "Make the bell ring first",
+  };
   const props = {
     state: {
-      asked: { requestId: "ask-1", key: "key-1" },
-      quote: state.soldOut
-        ? null
-        : { credits: state.credits, available: 5, subjects: ["page-2"] },
+      asked: { requestId: "ask-1", key: "key-1", reply },
+      asking: !!state.asking,
+      refused: !!state.refused,
+      choose: (kind: string) => void calls.push("choose " + kind),
+      quote:
+        state.soldOut || state.asking || state.refused
+          ? null
+          : { credits: state.credits, available: 5, subjects: ["page-2"] },
       soldOut: !!state.soldOut,
       starting: !!state.starting,
       problem: null,
@@ -39,6 +56,8 @@ function buttons(
     } as unknown as State,
     onCancel: () => void calls.push("decline"),
     cancelLabel: messages[locale].ui.m1c5c33202f9c,
+    onDrop: () => void calls.push("drop"),
+    decline: corrections,
   };
   const found: { text: string; disabled: boolean; press: () => string[] }[] =
     [];
@@ -144,31 +163,32 @@ function runHook<T>(hook: () => T) {
   };
 }
 
+const view = {
+  productionId: "p",
+  bookletId: "b",
+  title: "",
+  state: "in-progress",
+  version: 3,
+  expiresAt: null,
+  completed: false,
+  predecessorId: null,
+  simulated: true,
+  stages: { story: true, style: true, references: false },
+  pages: { accepted: 0, total: 4 },
+  gates: [],
+  subjects: [],
+  newVersion: false,
+  locks: { pages: null, version: null },
+  actions: {
+    running: false,
+    resume: false,
+    continue: false,
+    retry: null,
+    revisions: [],
+  },
+};
+
 test("a price that arrives after Cancel is not shown (#251)", async (t) => {
-  const view = {
-    productionId: "p",
-    bookletId: "b",
-    title: "",
-    state: "in-progress",
-    version: 3,
-    expiresAt: null,
-    completed: false,
-    predecessorId: null,
-    simulated: true,
-    stages: { story: true, style: true, references: false },
-    pages: { accepted: 0, total: 4 },
-    gates: [],
-    subjects: [],
-    newVersion: false,
-    locks: { pages: null, version: null },
-    actions: {
-      running: false,
-      resume: false,
-      continue: false,
-      retry: null,
-      revisions: [],
-    },
-  };
   const price = { quoteHash: "h", credits: 5, units: 1, availableCredits: 9 };
   let answer: (() => void) | undefined;
   let fails = false;
@@ -273,3 +293,134 @@ test("a price that arrives after Cancel is not shown (#251)", async (t) => {
     [false, false, null, "ask-3"],
   );
 });
+
+for (const locale of ["en", "ar"] as const) {
+  const ui = messages[locale].ui;
+  const [look, words] = [ui.md5e06f4ea32b, ui.m0620cc4cfa68];
+  const [goOn, cancel] = [ui.m0c58a776bd06, ui.m19766ed6ccb2];
+
+  test(`a locked story's change says what it is about, and can be refused (#309, ${locale})`, () => {
+    const asking = buttons(locale, { asking: true });
+    assert.deepEqual(
+      asking.map((b) => b.text),
+      [look, words, cancel],
+    );
+    assert.deepEqual(asking[0].press(), ["choose look"]);
+    assert.deepEqual(asking[1].press(), ["choose words"]);
+    // Refused: the change is dropped or reworded; there is nothing to confirm.
+    const refused = buttons(locale, { refused: true }, false);
+    assert.deepEqual(
+      refused.map((b) => b.text),
+      [goOn, cancel],
+    );
+    assert.deepEqual(refused[0].press(), ["cancel", "drop"]);
+    assert.deepEqual(refused[1].press(), ["cancel"]);
+    // Where the words must answer the question, the refused ones are never sent.
+    const corrections = buttons(locale, { refused: true });
+    assert.deepEqual(
+      corrections.map((b) => b.text),
+      [cancel],
+    );
+  });
+}
+
+test("a new name or title is refused before any price, work or charge (#309)", async (t) => {
+  const { sent, fail } = page(t);
+  const asked = {
+    requestId: "ask-1",
+    key: "key-1",
+    reply: {
+      version: 1 as const,
+      kind: "answer" as const,
+      choices: [],
+      text: "Please change only the title.",
+    },
+  };
+  const scope = (category: string) =>
+    ({
+      category,
+      subjects: category === "story" ? [] : [{ id: "one", label: "One" }],
+      soldOut: false,
+    }) as unknown as Parameters<typeof useQuestionChange>[1];
+  const hook = (category: string, locked: boolean) =>
+    runHook(() =>
+      useQuestionChange(
+        "p",
+        scope(category),
+        () => assert.fail("nothing starts"),
+        locked,
+      ),
+    );
+  // The style sample (Mehdi's title), a character (Pim to Rolo) and a page alike.
+  for (const category of ["style", "reference", "page"]) {
+    sent.length = 0;
+    const read = hook(category, true);
+    await read().review(asked);
+    assert.deepEqual([read().asking, read().refused], [true, false]);
+    read().choose("words");
+    assert.deepEqual([read().asking, read().refused], [false, true]);
+    await read().start();
+    assert.deepEqual(sent, [], "nothing was read, priced or started");
+    // Reworded, it is asked about again; how it looks is priced as usual.
+    read().cancel();
+    assert.deepEqual([read().asking, read().refused], [false, false]);
+    await read().review(asked);
+    read().choose("look");
+    for (let i = 0; !read().quote && i < 500; i++)
+      await new Promise((done) => setTimeout(done, 2));
+    assert.equal(read().quote?.credits, 5);
+    assert.equal(read().asking, false);
+    assert.deepEqual(sent, ["quote-revision"]);
+  }
+  // A failed price unlocks the text: a new name typed then is asked about, not priced.
+  sent.length = 0;
+  fail.next = true;
+  const again = hook("reference", true);
+  await again().review(asked);
+  again().choose("look");
+  for (let i = 0; !again().problem && i < 500; i++)
+    await new Promise((done) => setTimeout(done, 2));
+  assert.equal(again().problem, "failed");
+  await again().review({
+    ...asked,
+    reply: { ...asked.reply, text: "Please rename Pim to Rolo." },
+  });
+  assert.deepEqual([again().asking, again().quote], [true, null]);
+  assert.deepEqual(sent, ["quote-revision"], "only the failed price was asked");
+  // While the story is open, a change is priced at once, as before.
+  const open = hook("story", false);
+  await open().review(asked);
+  assert.equal(open().quote?.credits, 5);
+  assert.equal(open().asking, false);
+});
+
+/** The book's page address and its server: a view, and a price of 5 credits. */
+function page(t: TestContext) {
+  const sent: string[] = [];
+  const fail = { next: false };
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/csrf")) return Response.json({ token: "a".repeat(64) });
+    if (init.method !== "POST") return Response.json(view);
+    sent.push(JSON.parse(String(init.body)).action);
+    if (fail.next) {
+      fail.next = false;
+      return Response.json({ error: { code: "INTERNAL" } }, { status: 500 });
+    }
+    return Response.json({
+      quoteHash: "h",
+      credits: 5,
+      units: 1,
+      availableCredits: 9,
+    });
+  });
+  const had = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: new URL("http://127.0.0.1/books/p"),
+  });
+  t.after(() => {
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  return { sent, fail };
+}

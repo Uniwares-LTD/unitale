@@ -214,7 +214,7 @@ export function prepareResult(request: unknown): Obj {
     "\nSpecification:\n" +
     canon(specification);
   prompt += "\nOrdered original identities:\n" + canon(refs.map(identity));
-  if (refs.length)
+  if (refs.length) {
     refs.forEach((ref, i) => {
       const match = sourceList.find((source) => {
         const content = get(source, "content");
@@ -233,6 +233,10 @@ export function prepareResult(request: unknown): Obj {
           : String(get(ref, "assetId"));
       prompt += "\nAttached picture " + String(i) + " shows " + label + ".";
     });
+    // A character's picture often shows the others too, in looks since changed (#251).
+    prompt +=
+      "\nUnless the specification or a correction asks otherwise, copy the look of anyone with a picture of their own only from that picture, even where another picture shows them differently.";
+  }
   const feedback = get(item, "feedback");
   const trimmedFeedback =
     typeof feedback === "string"

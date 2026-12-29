@@ -11,7 +11,8 @@ import type {
   AdminHistoryKind,
 } from "@/lib/server/booklets/admin-history";
 import type { shownPause } from "./application-contract";
-import { usePauseText } from "./conversation/page-messages";
+import { usePauseHelp, usePauseText } from "./conversation/page-messages";
+import type { PauseMessage } from "./page-progress";
 
 const kinds: Record<AdminHistoryKind, string> = {
   owner: "Owner",
@@ -34,7 +35,13 @@ export function AdminBookHistory({
   pause: ReturnType<typeof shownPause>;
 }) {
   const t = useTranslations("ui");
-  const pauseText = usePauseText();
+  const cause = usePauseText();
+  const help = usePauseHelp();
+  // The page's two parts in one line; the Manager's sentence replaces the general cause.
+  const pauseText = (message: PauseMessage, said: boolean) =>
+    said
+      ? `${t("md86cb1d981e8")} ${t("m241ec0ed82b1")}`
+      : [cause(message), help(message)].filter(Boolean).join(" ");
   const [problems, setProblems] = useState(false);
   const failed = history.entries.filter((entry) => entry.error);
   const shown = problems ? failed : history.entries;
@@ -54,7 +61,7 @@ export function AdminBookHistory({
               ? t("m28220663726d")
               : pause.message === "stopped"
                 ? t("md49bc7868bc1")
-                : pauseText(pause.message)}
+                : pauseText(pause.message, !!pause.reason)}
           </p>
           {pause.reason && <p dir="auto">{pause.reason}</p>}
         </Notice>
@@ -113,7 +120,9 @@ export function AdminBookHistory({
                 </span>
               </div>
               {entry.pause && (
-                <p dir="auto">The owner saw: “{pauseText(entry.pause)}”</p>
+                <p dir="auto">
+                  The owner saw: “{pauseText(entry.pause, entry.said)}”
+                </p>
               )}
               {entry.detail && (
                 <p dir="auto" className="break-words whitespace-pre-wrap">
