@@ -9,13 +9,40 @@ export const handbookOrigin = 'https://github.com/Uniwares-LTD/handbook.git';
 export const sharedSkills = ['capture-project-learnings', 'compile-feature-spec', 'manage-issues', 'review-change', 'sync-docs-issues', 'work-on-task'];
 const normalize = value => value.replace(/^git@github.com:/, 'https://github.com/').replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase();
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const blob = (cwd, revision, file) => execFileSync('git', ['show', `${revision}:${file}`], { cwd, windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+// Reads many Git objects with one process. Each name must resolve to an object of its expected type
+// (blob unless given); a missing, ambiguous or wrong-type object throws. Kept identical in
+// refresh-handbook.mjs and handbook.mjs, which both must run without other repository files.
+function readObjects(cwd, names, types = {}) {
+  if (!names.length) return new Map();
+  if (names.some(name => /[\r\n\0]/.test(name))) throw new Error('Unsafe Git object name.');
+  const output = execFileSync('git', ['cat-file', '--batch'], { cwd, input: names.join('\n') + '\n', windowsHide: true, timeout: 60000, maxBuffer: 512 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
+  const objects = new Map();
+  let at = 0;
+  for (const name of names) {
+    const end = output.indexOf(10, at);
+    const header = end < 0 ? null : output.toString('utf8', at, end).match(/^[a-f0-9]{40,64} ([a-z]+) (\d+)$/);
+    if (!header) throw new Error(`Missing Git object: ${name}`);
+    if (header[1] !== (types[name] ?? 'blob')) throw new Error(`Unexpected Git object type ${header[1]}: ${name}`);
+    const start = end + 1, stop = start + Number(header[2]);
+    if (output[stop] !== 10) throw new Error(`Truncated Git object: ${name}`);
+    objects.set(name, output.subarray(start, stop));
+    at = stop + 1;
+  }
+  return objects;
+}
 function ordinary(directory) {
   const info = lstatSync(directory);
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Handbook path must be an ordinary checkout directory.');
 }
 export function resolveHandbook(root, explicit, environment = process.env) {
-  return path.resolve(root, explicit || environment.UNIWARES_HANDBOOK_PATH || '../handbook');
+  const chosen = explicit || environment.UNIWARES_HANDBOOK_PATH, target = path.resolve(root, chosen || '../handbook');
+  if (chosen || existsSync(target)) return target;
+  // A linked worktree can sit anywhere; the Handbook is beside its main checkout.
+  try {
+    const beside = path.resolve(root, git(root, 'rev-parse', '--git-common-dir'), '../../handbook');
+    if (existsSync(beside)) return beside;
+  } catch { /* not a Git checkout */ }
+  return target;
 }
 function inspect(directory, origin) {
   ordinary(directory);
@@ -24,27 +51,26 @@ function inspect(directory, origin) {
   const file = path.join(metadata, 'uniwares-handbook-baseline.json');
   const baseline = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
   if (baseline && (normalize(baseline.origin) !== normalize(origin) || !/^[a-f0-9]{40,64}$/.test(baseline.revision))) throw new Error('Invalid handbook baseline.');
-  if (baseline) git(directory, 'cat-file', '-e', `${baseline.revision}^{commit}`);
   return { metadata, baseline };
 }
-function validateBootstrap(directory, revision) {
+function validateBootstrap(directory, revision, baseline) {
   if (!/^[a-f0-9]{40,64}$/.test(revision)) throw new Error('Expected full revision.');
-  for (const file of ['docs/work-policy.md', 'docs/project.md', 'docs/onboarding.md']) {
-    if (!blob(directory, revision, file).toString().trim()) throw new Error(`Missing guidance: ${file}`);
-  }
-  const source = blob(directory, revision, 'scripts/refresh-handbook.mjs').toString('utf8');
-  if (git(directory, 'ls-tree', '--name-only', revision).split('\n').includes('handbook-contract.json')) {
-    const contract = JSON.parse(blob(directory, revision, 'handbook-contract.json'));
-    if (contract.protocolVersion !== 1) throw new Error('Unsupported Handbook protocol; update launcher explicitly.');
-  }
-  return source;
+  const commit = `${revision}^{commit}`, contract = `${revision}:handbook-contract.json`, helper = `${revision}:scripts/refresh-handbook.mjs`;
+  const guidance = ['docs/work-policy.md', 'docs/project.md', 'docs/onboarding.md'].map(file => `${revision}:${file}`);
+  const hasContract = git(directory, 'ls-tree', '--name-only', revision).split('\n').includes('handbook-contract.json');
+  // The recorded baseline must still name a commit, whatever revision was asked for.
+  const recorded = `${baseline?.revision ?? revision}^{commit}`;
+  const objects = readObjects(directory, [...new Set([commit, recorded, ...guidance, helper, ...(hasContract ? [contract] : [])])], { [commit]: 'commit', [recorded]: 'commit' });
+  for (const file of guidance) if (!objects.get(file).toString('utf8').trim()) throw new Error(`Missing guidance: ${file}`);
+  if (hasContract && JSON.parse(objects.get(contract).toString('utf8')).protocolVersion !== 1) throw new Error('Unsupported Handbook protocol; update launcher explicitly.');
+  return objects.get(helper).toString('utf8');
 }
 
 // Full committed snapshot preserves relative dependencies. Never executes its contents.
 // Revalidate every cached file before reuse; do not silently repair modified snapshots.
 export function materialize(directory, revision, { origin = handbookOrigin } = {}) {
-  const { metadata } = inspect(directory, origin);
-  validateBootstrap(directory, revision);
+  const { metadata, baseline } = inspect(directory, origin);
+  validateBootstrap(directory, revision, baseline);
   const base = path.join(metadata, 'uniwares-handbook-resources');
   mkdirSync(base, { recursive: true });
   ordinary(base);
@@ -54,8 +80,10 @@ export function materialize(directory, revision, { origin = handbookOrigin } = {
     if (!match) throw new Error('Snapshot contains a symlink or unsupported Git entry.');
     const name = match[3];
     if (name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..' || part.includes(':') || part.toLowerCase() === '.git')) throw new Error('Unsafe snapshot path.');
-    return { name, mode: match[1] };
+    return { name, mode: match[1], object: match[2] };
   });
+  const objects = readObjects(directory, [...new Set(entries.map(entry => entry.object))]);
+  const contents = new Map(entries.map(entry => [entry.name, objects.get(entry.object)]));
   const verify = target => {
     ordinary(target);
     const expected = new Set(entries.map(e => e.name));
@@ -64,7 +92,7 @@ export function materialize(directory, revision, { origin = handbookOrigin } = {
         const name = prefix + item.name;
         if (item.isSymbolicLink()) throw new Error('Modified resource snapshot: symlink.');
         if (item.isDirectory()) walk(path.join(dir, item.name), name + '/');
-        else if (!expected.delete(name) || !readFileSync(path.join(dir, item.name)).equals(blob(directory, revision, name))) throw new Error(`Modified resource snapshot: ${name}`);
+        else if (!expected.delete(name) || !readFileSync(path.join(dir, item.name)).equals(contents.get(name))) throw new Error(`Modified resource snapshot: ${name}`);
       }
     };
     walk(target);
@@ -77,7 +105,7 @@ export function materialize(directory, revision, { origin = handbookOrigin } = {
     for (const entry of entries) {
       const target = path.join(temporary, entry.name);
       mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, blob(directory, revision, entry.name), { mode: entry.mode === '100755' ? 0o755 : 0o644 });
+      writeFileSync(target, contents.get(entry.name), { mode: entry.mode === '100755' ? 0o755 : 0o644 });
     }
     try { renameSync(temporary, destination); }
     catch (error) { if (!existsSync(destination)) throw error; verify(destination); }
@@ -101,6 +129,22 @@ function withStartReads(root, result) {
     next: 'Before the first action: read every mustRead entry (shared commands, then repository files), load the skill for the request in this session, and reply with the communication guide headings.' };
 }
 
+// The Session contract at the last synchronized revision, for the startup hook. It only reads local
+// Git objects: no network, refresh or write. It never throws, so a session always starts.
+export function sessionContract({ root, directory, origin = handbookOrigin } = {}) {
+  try {
+    root = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
+    directory = resolveHandbook(root, directory);
+    const revision = inspect(directory, origin).baseline?.revision ?? git(directory, 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}');
+    const guide = git(directory, 'show', `${revision}:docs/guidance/communication.md`).replace(/\r\n/g, '\n');
+    const section = guide.split(/^(?=## )/m).find(part => part.startsWith('## Session contract\n'));
+    if (!section) throw new Error('that revision has no Session contract');
+    return `Shared Handbook rules at ${revision}:\n\n${section.trim()}`;
+  } catch (error) {
+    return `The Handbook's Session contract could not be loaded (${String(error.message).split('\n')[0]}). Read "Session contract" in the Handbook's docs/guidance/communication.md before the first action.`;
+  }
+}
+
 export async function runHandbook(command, { root, directory, force = false, revision, origin = handbookOrigin } = {}) {
   root = path.resolve(root || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
   directory = resolveHandbook(root, directory);
@@ -118,8 +162,9 @@ export async function runHandbook(command, { root, directory, force = false, rev
   }
   const { baseline } = inspect(directory, origin);
   if (command === 'resources') return materialize(directory, revision, { origin });
-  const dirty = Boolean(git(directory, 'status', '--porcelain', '--untracked-files=all'));
-  const branch = git(directory, 'branch', '--show-current');
+  const state = git(directory, 'status', '--porcelain=v2', '--branch', '--untracked-files=all').split('\n');
+  const dirty = state.some(line => line && !line.startsWith('# '));
+  const branch = state.find(line => line.startsWith('# branch.head '))?.slice('# branch.head '.length).replace(/^\(detached\)$/, '') ?? '';
   if (!baseline && (dirty || branch !== 'main')) {
     if (command === 'doctor') return { path: directory, branch, dirty, revision: null, usable: false, warnings: ['No usable baseline; preserve local work.'] };
     throw new Error('No synchronized baseline and checkout is dirty or not on main. Preserve local work.');
@@ -135,7 +180,7 @@ export async function runHandbook(command, { root, directory, force = false, rev
   if (typeof helper.refresh !== 'function' || typeof helper.diagnose !== 'function') throw new Error('Incompatible committed helper.');
   helper.validateRevision?.(directory, selected);
   if (command !== 'doctor') return withStartReads(root, helper.refresh(directory, { origin, force }));
-  const state = helper.diagnose(directory, { origin }), warnings = [];
+  const details = helper.diagnose(directory, { origin }), warnings = [];
   let names = sharedSkills;
   const integration = path.join(root, 'handbook.json');
   if (existsSync(integration)) {
@@ -148,6 +193,7 @@ export async function runHandbook(command, { root, directory, force = false, rev
       names = [...sharedSkills, 'maintain-project', 'maintain-docs', ...config.technologySkills];
     } catch (error) { warnings.push(`Invalid handbook.json: ${error.message} Run handbook:ready and repair local metadata.`); }
   }
+  const committed = details.revision && new Set(git(directory, 'ls-tree', '-rz', '--name-only', details.revision, '--', '.agents/skills/').split('\0'));
   for (const name of new Set(names)) {
     if (typeof name !== 'string' || !/^[a-z0-9-]+$/.test(name)) { warnings.push('Invalid selected skill name; run handbook:ready.'); continue; }
     const local = path.join(root, '.agents/skills', name, 'SKILL.md');
@@ -155,24 +201,23 @@ export async function runHandbook(command, { root, directory, force = false, rev
     const content = readFileSync(local, 'utf8');
     const identity = content.match(/^name: ["']?([^\r\n"']+)/m)?.[1];
     if (identity !== name) warnings.push(`Incompatible local entrypoint: ${name}`);
-    if (state.revision) {
-      try { blob(directory, state.revision, `.agents/skills/${name}/SKILL.md`); }
-      catch { warnings.push(`Shared skill unavailable at cached revision: ${name}`); }
-    }
+    if (committed && !committed.has(`.agents/skills/${name}/SKILL.md`)) warnings.push(`Shared skill unavailable at cached revision: ${name}`);
   }
-  return { ...state, warnings };
+  return { ...details, warnings };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [command, ...args] = process.argv.slice(2);
+    // pnpm passes a literal `--` separator on; npm removes it.
+    const [command, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
     const options = {};
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '--path' && args[i + 1]) options.directory = args[++i];
       else if (args[i] === '--revision' && args[i + 1] && command === 'resources') options.revision = args[++i];
       else if (args[i] === '--force' && command === 'check') options.force = true;
-      else throw new Error('Usage: handbook.mjs setup|check|doctor [--path PATH] [--force (check only)]; resources --revision SHA [--path PATH]');
+      else throw new Error('Usage: handbook.mjs setup|check|doctor|contract [--path PATH] [--force (check only)]; resources --revision SHA [--path PATH]');
     }
-    console.log(JSON.stringify(await runHandbook(command, options), null, 2));
+    if (command === 'contract') console.log(sessionContract(options));
+    else console.log(JSON.stringify(await runHandbook(command, options), null, 2));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
