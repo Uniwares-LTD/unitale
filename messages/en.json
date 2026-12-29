@@ -746,6 +746,8 @@
     "m7b16dcac6272": "Picture {index}: waiting",
     "m129cdc484def": "Your book is being worked on. Follow it in the conversation; work that is already accepted is kept.",
     "m32fdaaa65269": "Work on your book has started. Follow it in the conversation.",
+    "m601bab3b11a6": "Your balance: {credits, plural, one {# credit} other {# credits}}",
+    "m55d09d2c3ba5": "Your balance could not be loaded.",
     "m693036881436": "Credits open in a new tab. Your idea stays here, and your balance updates when you come back.",
     "m3b7ea51793e9": "Clear search",
     "ma43eb39b6d6a": "Several of your books are still in progress. Finish or review one of them, then try again.",

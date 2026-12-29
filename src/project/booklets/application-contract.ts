@@ -162,6 +162,11 @@ export const bookletEntrySchema = z.object({
   availableCredits: z.number(),
 });
 export type BookletEntry = z.infer<typeof bookletEntrySchema>;
+/** The balance line that stays in view while a book is made (#251). */
+export const bookletBalanceSchema = bookletEntrySchema.pick({
+  availableCredits: true,
+});
+export type BookletBalance = z.infer<typeof bookletBalanceSchema>;
 export const bookletPackagePageSchema = z.object({
   rows: z.array(bookletPackageSummarySchema),
   next: z.string().nullable(),

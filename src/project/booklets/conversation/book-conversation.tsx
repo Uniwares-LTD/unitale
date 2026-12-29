@@ -77,6 +77,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { CreditBalance } from "./credit-balance";
 import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
@@ -1228,6 +1229,9 @@ export function BookConversation({
             refocusRef={refocusReply}
           />
         )}
+        <div className="mt-2">
+          <CreditBalance chargeKey={data.runId} />
+        </div>
       </div>
     </div>
   );

@@ -2236,6 +2236,8 @@ test("booklet application facade", async (t) => {
           ...scope,
         })) as { quoteHash: string; credits: number; availableCredits: number };
         assert.deepEqual([quote.credits, quote.availableCredits], [3, 6]);
+        // #251: the balance line reads the credits alone, and drops with the charge.
+        assert.deepEqual(await app.balance(), { availableCredits: 6 });
         const run = (await app.command(id, {
           action: "start-revision",
           ...scope,
@@ -2243,6 +2245,7 @@ test("booklet application facade", async (t) => {
           acceptedCredits: quote.credits,
         })) as { productionId: string };
         assert.equal(run.productionId, id);
+        assert.deepEqual(await app.balance(), { availableCredits: 3 });
         const p = await db
           .collection("bookletProductions")
           .findOne({ _id: id as never });
