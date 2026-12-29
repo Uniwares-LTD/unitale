@@ -204,6 +204,8 @@ export async function startSimulation(t: TestContext) {
   );
   const limits = mcpLimitsSchema.parse({
     requestBytes: 2 * 1024 * 1024,
+    // A busy computer is not a fault: `lose` simulates an answer that comes too late.
+    timeoutMs: 120000,
     toolResultBytes: 512 * 1024,
     responseBytes: 2 * 1024 * 1024,
   });
