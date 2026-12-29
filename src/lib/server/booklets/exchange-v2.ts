@@ -56,7 +56,9 @@ import {
   consumeSuccess,
   fitCheckpoint,
   guardMain as guardMainR29,
+  guardPaused,
   guardRefused,
+  noProgress,
   guardServices,
   plainlyAnswered,
   withGuardOptions,
@@ -1782,6 +1784,24 @@ export function bookletExchangeToolV2(deps: {
           ...state,
           humanInteraction: { ...state.humanInteraction, acted: true },
         };
+
+      // The guard stops eight steps that saved nothing, but a decision refused before it is
+      // reached (one the app cannot read) never met that stop and was asked again (#271).
+      if (
+        (request.decision || request.unreadable) &&
+        reply.next === decides &&
+        Number(state.idle) > 8
+      ) {
+        const code = "loop_guard";
+        const step = guardPaused(
+          { ...c, checkpoint: state },
+          noProgress(state),
+          code,
+        );
+        state = step.checkpoint.state;
+        refusal = null;
+        reply = { next: "pause", reason: step.reason, code };
+      }
 
       /** Register new work, recall registered work, then dispatch it, as the carried node did. */
       async function service(
