@@ -35,7 +35,10 @@ import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { correctionsQuestion } from "../../../project/booklets/turn-contract";
-import { usageReasons } from "../../../project/booklets/page-progress";
+import {
+  pauseCauseOf,
+  usageReasons,
+} from "../../../project/booklets/page-progress";
 import { refreshBookletUsageV2, usageRefreshed } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
@@ -390,12 +393,14 @@ const empty = {
   view: "",
 };
 /** Revision 29's `pause` node outcome. */
-const pauseResult = (reason: string, code: string) =>
+const pauseResult = (reason: string, code: string, cause?: unknown) =>
   JSON.stringify({
     status: "partial",
     reason,
     code: code || "paused",
     message: reason.slice(0, 600),
+    // The cause the Manager named, as data, for the book page's message (#271).
+    ...(pauseCauseOf(cause) ? { cause } : {}),
   });
 function pauseReply(
   reason: string,
@@ -1702,7 +1707,13 @@ export function bookletExchangeToolV2(deps: {
         if (step.action === "pause") {
           state = step.checkpoint.state;
           reply = { next: "pause", reason: step.reason, code: step.code };
-          outcomes.push({ action: name, status: "ok" });
+          // Kept in the outcome, so a repeated exchange answers with the same cause.
+          const cause = name === "pause" ? pauseCauseOf(args.cause) : null;
+          outcomes.push({
+            action: name,
+            status: "ok",
+            ...(cause ? { result: { cause } } : {}),
+          });
           continue;
         }
         if (step.action === "wait") {
@@ -3229,7 +3240,14 @@ export function bookletExchangeToolV2(deps: {
       ? production.checkpoint
       : {};
     if (reply.next === "pause")
-      reply.result ||= pauseResult(reply.reason, reply.code);
+      reply.result ||= pauseResult(
+        reply.reason,
+        reply.code,
+        (
+          stored.outcomes.find((o) => o.action === "pause")?.result as
+            Obj | undefined
+        )?.cause,
+      );
     else if (reply.next === "finish")
       reply.result = JSON.stringify({
         status: "complete",

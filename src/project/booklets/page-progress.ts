@@ -389,6 +389,14 @@ export const pauseMessages = [
   "run-cancelled",
   "change-starting",
   "ai-unavailable",
+  // #251: a cause that passes by itself, and a book that only ran out of steps.
+  "service-busy",
+  "run-length",
+  // #271 (2026-12-23): the causes the Manager may name when it pauses (`pauseCauses`).
+  "check-unclear",
+  "missing-details",
+  "cannot-change",
+  "not-possible-here",
   "general",
 ] as const;
 export type PauseMessage = (typeof pauseMessages)[number];
@@ -421,6 +429,33 @@ export const providerFailures = [
   "timeout",
   "transport",
 ] as const;
+/**
+ * Provider failures that pass by themselves: waiting a little is the way on (#251).
+ * `unavailable` and `transport` are not here: Dify also reports a fault inside the
+ * workflow as `unavailable`, so "too busy" could name the wrong cause.
+ */
+const passingFailures: readonly string[] = [
+  "rate-limit",
+  "timeout",
+] satisfies (typeof providerFailures)[number][];
+/**
+ * The short list a Manager's pause may name as its `cause` (#271, decision of 2026-12-23),
+ * each with the translated message the page shows for it. A pause without a known cause
+ * keeps the Manager's own sentence.
+ */
+export const pauseCauses = {
+  check_unclear: "check-unclear",
+  missing_details: "missing-details",
+  cannot_change: "cannot-change",
+  not_possible_here: "not-possible-here",
+  not_available: "ai-unavailable",
+} as const satisfies Record<string, PauseMessage>;
+/** A cause from the list, or null: the value is model output. */
+export function pauseCauseOf(value: unknown) {
+  return typeof value === "string" && Object.hasOwn(pauseCauses, value)
+    ? (value as keyof typeof pauseCauses)
+    : null;
+}
 /** Job statuses. */
 export const jobStatuses = [
   "queued",
@@ -518,6 +553,8 @@ export function pauseMessageFor(input: {
   // The book has used all its text calls (its usage totals): a pause the Manager chose
   // then is the book's limit, as Continue would only pause again (staging 2026-12-22).
   textSpent?: boolean;
+  // The cause a Manager's own pause named (`pauseCauses`); anything else is ignored.
+  cause?: unknown;
 }): PauseMessage {
   if (input.stopped === "retryable") return "step-too-long";
   if (input.stopped === "final") return "step-cannot-retry";
@@ -547,7 +584,7 @@ export function pauseMessageFor(input: {
   if (input.code === "paused" && input.textSpent) return "book-limit";
   // The Manager's own stop at its turn budget is a pause to continue, though the
   // worker records its partial outcome as failed (#64, owner decision 2026-12-15).
-  if (input.code === "step_budget") return "general";
+  if (input.code === "step_budget") return "run-length";
   // The app's own guard stopped a Manager that kept sending refused or idle requests:
   // nothing failed, so it reads as a pause to continue (#64, r2-after-1).
   // It names the kind of stop; a second identical stop in a row says it keeps stopping.
@@ -557,9 +594,14 @@ export function pauseMessageFor(input: {
     if (input.code === "retention_failed") return "picture-not-kept";
     return "step-refused";
   }
-  // A pause the Manager chose itself, with its reason (owner decision 2026-12-15).
-  if (input.code === "paused") return "general";
+  // A pause the Manager chose itself: its cause's message (#271, 2026-12-23), or the
+  // general one with the Manager's sentence while no known cause is sent.
+  if (input.code === "paused") {
+    const cause = pauseCauseOf(input.cause);
+    return cause ? pauseCauses[cause] : "general";
+  }
   if (input.code === "child_failed") return "provider-error";
+  if (passingFailures.includes(input.failure ?? "")) return "service-busy";
   if (input.status === "failed" || providerErrors.includes(input.failure ?? ""))
     return "provider-error";
   return "general";

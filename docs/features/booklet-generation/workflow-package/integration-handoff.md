@@ -329,7 +329,12 @@ The loop (revision 29) runs at most 20 turns. The longest turn executes 24 nodes
 0.4.0 and 0.5.0 run at most 71 iterations of at most 7 nodes. Either way a Run ends with
 `status: partial` and code `step_budget` before Dify's limit of 500 node executions.
 Every stop carries a code: `paused`, `loop_guard`, `app_refused`, `usage_gate`,
-`step_budget`, `uncertain` or `child_failed`. `finish` shows fixed text per code, and
+`step_budget`, `uncertain` or `child_failed`. A Manager's own `pause` may add
+`"cause"` from a short list (`pauseCauses` in `src/project/booklets/page-progress.ts`):
+`check_unclear`, `missing_details`, `cannot_change`, `not_possible_here` or `not_available`.
+The creator then reads the app's translated message for it instead of `reason`
+([#271](https://github.com/Uniwares-LTD/unitale/issues/271), 2026-12-23). An absent or
+unknown cause keeps `reason` on the page. The published prompt does not send one yet. `finish` shows fixed text per code, and
 for the four pause codes the bounded pause message. A failed specialist node routes to
 `specialist-failed`; new Manager nodes must not be named `child-*`, because the suite
 schema reads that prefix as a specialist role. `after-context` requests
