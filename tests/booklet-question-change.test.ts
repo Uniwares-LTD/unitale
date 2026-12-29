@@ -300,7 +300,7 @@ for (const locale of ["en", "ar"] as const) {
 }
 
 test("a new name or title is refused before any price, work or charge (#309)", async (t) => {
-  const { sent } = page(t);
+  const { sent, fail } = page(t);
   const asked = {
     requestId: "ask-1",
     key: "key-1",
@@ -347,6 +347,21 @@ test("a new name or title is refused before any price, work or charge (#309)", a
     assert.equal(read().asking, false);
     assert.deepEqual(sent, ["quote-revision"]);
   }
+  // A failed price unlocks the text: a new name typed then is asked about, not priced.
+  sent.length = 0;
+  fail.next = true;
+  const again = hook("reference", true);
+  await again().review(asked);
+  again().choose("look");
+  for (let i = 0; !again().problem && i < 500; i++)
+    await new Promise((done) => setTimeout(done, 2));
+  assert.equal(again().problem, "failed");
+  await again().review({
+    ...asked,
+    reply: { ...asked.reply, text: "Please rename Pim to Rolo." },
+  });
+  assert.deepEqual([again().asking, again().quote], [true, null]);
+  assert.deepEqual(sent, ["quote-revision"], "only the failed price was asked");
   // While the story is open, a change is priced at once, as before.
   const open = hook("story", false);
   await open().review(asked);
@@ -357,10 +372,15 @@ test("a new name or title is refused before any price, work or charge (#309)", a
 /** The book's page address and its server: a view, and a price of 5 credits. */
 function page(t: TestContext) {
   const sent: string[] = [];
+  const fail = { next: false };
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/csrf")) return Response.json({ token: "a".repeat(64) });
     if (init.method !== "POST") return Response.json(view);
     sent.push(JSON.parse(String(init.body)).action);
+    if (fail.next) {
+      fail.next = false;
+      return Response.json({ error: { code: "INTERNAL" } }, { status: 500 });
+    }
     return Response.json({
       quoteHash: "h",
       credits: 5,
@@ -377,5 +397,5 @@ function page(t: TestContext) {
     if (had) Object.defineProperty(globalThis, "location", had);
     else Reflect.deleteProperty(globalThis, "location");
   });
-  return { sent };
+  return { sent, fail };
 }

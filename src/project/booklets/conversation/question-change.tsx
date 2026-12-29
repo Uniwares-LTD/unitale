@@ -88,6 +88,11 @@ export function useQuestionChange(
     looks = about === "look",
   ) {
     if (!scope || quoting) return;
+    // Words edited after a failed price are a new change: it is asked about again.
+    if (asked && JSON.stringify(next.reply) !== JSON.stringify(asked.reply)) {
+      setAbout(null);
+      looks = false;
+    }
     setAsked(next);
     setProblem(null);
     // Nothing to price: no change is left for this part and none can be bought (#251).
