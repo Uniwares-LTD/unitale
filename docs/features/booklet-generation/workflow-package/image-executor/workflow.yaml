@@ -153,6 +153,7 @@ workflow:
                         for i, ref in enumerate(refs):
                             label = next((s["artifactId"] for s in r.get("sources", []) if isinstance(s.get("content"), dict) and s["content"].get("kind") == "reference" and isinstance(s["content"].get("asset"), dict) and s["content"]["asset"].get("assetId") == ref["assetId"] and s["content"]["asset"].get("sha256") == ref["sha256"]), ref["assetId"])
                             prompt += "\nAttached picture " + str(i) + " shows " + label + "."
+                        prompt += "\nUnless the specification or a correction asks otherwise, copy the look of anyone with a picture of their own only from that picture, even where another picture shows them differently."
                     if r.get("intent") == "revise" and isinstance(item.get("feedback"), str) and item["feedback"].strip(" \t\n\r"):
                         prompt += "\nCorrect this:\n" + item["feedback"].strip(" \t\n\r") + "\n"
                     lettering = data.get("lettering", [])
