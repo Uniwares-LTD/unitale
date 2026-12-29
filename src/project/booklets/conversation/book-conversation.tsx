@@ -77,6 +77,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { CreditBalance } from "./credit-balance";
 import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
@@ -93,6 +94,7 @@ import {
   continuable,
   useDoneText,
   useLongWait,
+  usePauseHelp,
   usePauseText,
   useStepText,
 } from "./page-messages";
@@ -278,6 +280,11 @@ export function BookConversation({
   // The step's drafted line (S9), else the stage's text.
   const stepText = useStepText();
   const pauseText = usePauseText();
+  const pauseHelp = usePauseHelp();
+  // What to do about the pause, under its cause or the Manager's own sentence (#251).
+  const pauseNext = data.pauseReason
+    ? t("m241ec0ed82b1")
+    : pauseHelp(data.pause ?? "general");
   const doneText = useDoneText();
   const waitText =
     restarting !== null
@@ -1058,6 +1065,9 @@ export function BookConversation({
                   {data.pauseReason}
                 </p>
               )}
+              {!expired && data.state === "in-progress" && pauseNext && (
+                <p className="text-pretty">{pauseNext}</p>
+              )}
               {!expired &&
                 data.state === "in-progress" &&
                 continuable.includes(data.pause ?? "general") && (
@@ -1229,6 +1239,9 @@ export function BookConversation({
             refocusRef={refocusReply}
           />
         )}
+        <div className="mt-2">
+          <CreditBalance chargeKey={data.runId} />
+        </div>
       </div>
     </div>
   );

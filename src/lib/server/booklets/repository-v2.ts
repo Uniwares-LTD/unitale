@@ -869,14 +869,54 @@ export function bookletRepositoryV2(
   // until the book paused (#251, staging 2026-12-27).
   const finishBook = (callId: string) =>
     `Finish the book: ${callId} already made this and every page is accepted. Revise nothing more; index and save the book-manifest next unless it is saved, then review it with whole_book.`;
+  /** Whether a picture of a character, a place or the style has nothing after it yet:
+   * no page is begun and, for the style, no character or place is drawn. Read from the
+   * production alone. */
+  const nothingLater = (p: ProductionV2, targetIds: string[]) => {
+    const made = p.subjects.flatMap((s) =>
+      s.artifacts
+        .filter((a) => targetIds.includes(a.id))
+        .map((a) => ({ id: s.id, of: s.kind, kind: a.kind })),
+    );
+    // Only what the creator named: other work remade on the way keeps the general answer.
+    const change = (
+      (p.checkpoint as Record<string, unknown> | null)?.humanInteraction as
+        { change?: { category?: string; subjects?: string[] } } | undefined
+    )?.change;
+    const named = (m: { id: string; of: string }) =>
+      m.of === "style-sample"
+        ? change?.category === "style"
+        : change?.category === "reference" && !!change.subjects?.includes(m.id);
+    const later = made.some((m) => m.of === "style-sample")
+      ? ["page", "character", "location"]
+      : ["page"];
+    return (
+      made.length > 0 &&
+      made.every((m) => m.kind === "reference" && named(m)) &&
+      !p.subjects.some(
+        (s) =>
+          later.includes(s.kind) &&
+          s.artifacts.some(
+            (a) =>
+              a.currentRevisionId !== null &&
+              (s.kind === "page" || a.kind !== "description"),
+          ),
+      )
+    );
+  };
+  // Told also to revise later work when none was begun, the Manager sent three finished
+  // portraits again on every Continue (#251, staging 2026-12-28).
   const changeMade = async (
     p: ProductionV2,
     callId: string,
+    targetIds: string[],
     session: ClientSession,
   ) =>
-    (await onlyPageListLeft(p, session))
-      ? finishBook(callId)
-      : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
+    nothingLater(p, targetIds)
+      ? `Show the creator their change with request_human once all they named is made: ${callId} already made this and it is accepted. No later work is begun, so there is none to revise.`
+      : (await onlyPageListLeft(p, session))
+        ? finishBook(callId)
+        : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -962,7 +1002,7 @@ export function bookletRepositoryV2(
           dispatch && (await changeAlreadyMade(p, dispatch, session));
         throw bookletConflict(
           made
-            ? await changeMade(p, made.callId, session)
+            ? await changeMade(p, made.callId, dispatch.targetIds, session)
             : `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
       }
@@ -2376,7 +2416,12 @@ export function bookletRepositoryV2(
             if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
-                  ? await changeMade(p, attempted.callId, session)
+                  ? await changeMade(
+                      p,
+                      attempted.callId,
+                      row.targetIds,
+                      session,
+                    )
                   : (await onlyPageListLeft(p, session))
                     ? finishBook(attempted.callId)
                     : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,

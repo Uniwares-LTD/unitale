@@ -26,6 +26,7 @@ import {
   type BookletProductionCommand,
   type BookletView,
 } from "../application-contract";
+import { creditsMayHaveChanged } from "./credit-balance";
 import { subjectNames } from "../booklet-actions";
 import { NewVersionQuote, useNewVersion } from "../new-version";
 
@@ -153,6 +154,7 @@ export function BookChangeDock({
       setQuote(null);
       onStarted(text);
     } catch (error) {
+      creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") {
         setUnsent(null);

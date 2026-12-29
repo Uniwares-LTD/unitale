@@ -1966,6 +1966,52 @@ test("booklet repositories preserve embedded identities and transactional bounda
                           .insertOne(made as never);
                         await setTarget("raincoat", "raincoat");
                         await picture(madeAt + 30_000);
+                        // With no page begun, showing it is the only step left: told also
+                        // to revise later work, the Manager sent finished portraits again
+                        // until the book could not go on (#251, staging 2026-12-28).
+                        const pages = (update: object) =>
+                          f.db
+                            .collection("bookletProductions")
+                            .updateOne({ _id: p._id as never }, update);
+                        await pages({ $pull: { subjects: { kind: "page" } } });
+                        // Work the change did not name is not the creator's change to show.
+                        const change = (category: string, subjects: string[]) =>
+                          pages({
+                            $set: {
+                              "checkpoint.humanInteraction.change": {
+                                category,
+                                subjects,
+                              },
+                            },
+                          });
+                        await change("style", ["style-sample-1"]);
+                        await assert.rejects(
+                          again(),
+                          /Go on with the creator's change: reference-dispatch-character-made/,
+                        );
+                        await change("reference", [subjectId]);
+                        await assert.rejects(
+                          again(),
+                          /Show the creator their change with request_human once all they named is made: reference-dispatch-character-made already made this and it is accepted\./,
+                        );
+                        await pages({
+                          $push: {
+                            subjects: {
+                              id: "later-page",
+                              kind: "page",
+                              label: "Page 1",
+                              pageRole: "story",
+                              artifacts: [
+                                {
+                                  id: "later-page-spec",
+                                  kind: "page-spec",
+                                  currentRevisionId: "later",
+                                  acceptedRevisionId: "later",
+                                },
+                              ],
+                            },
+                          },
+                        });
                         await assert.rejects(
                           again(),
                           /Go on with the creator's change: reference-dispatch-character-made already made this and it is accepted\./,

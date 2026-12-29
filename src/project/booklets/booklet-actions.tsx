@@ -35,6 +35,7 @@ import {
   type BookletRunReference,
   type BookletView,
 } from "./application-contract";
+import { creditsMayHaveChanged } from "./conversation/credit-balance";
 
 type Revision = BookletView["actions"]["revisions"][number];
 type Subject = {
@@ -154,6 +155,7 @@ export function BookletActions({
         }),
       );
     } catch (error) {
+      creditsMayHaveChanged();
       const known = error instanceof ApiError ? error : null;
       if (known && bookletEditableErrors.includes(known.code)) {
         setPending(null);

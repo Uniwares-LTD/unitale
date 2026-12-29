@@ -22,6 +22,7 @@ import {
   type BookletConversation,
   type BookletProductionCommand,
 } from "../application-contract";
+import { creditsMayHaveChanged } from "./credit-balance";
 import type { BookletReply } from "../turn-contract";
 
 type Scope = NonNullable<BookletConversation["change"]>;
@@ -159,6 +160,7 @@ export function useQuestionChange(
       setAsked(null);
       onStarted(asked.reply);
     } catch (error) {
+      creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") {
         setUnsent(null);
