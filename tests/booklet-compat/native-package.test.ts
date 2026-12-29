@@ -3985,6 +3985,10 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     /Used-up corrections are the creator's choice, not a pause/,
   );
   assert.match(prompt, /unsafe for a child never offer "keep"/);
+  assert.match(
+    prompt,
+    /Never say a refused or unconfirmed change was applied\./,
+  );
   assert.doesNotMatch(prompt, /exhausted corrections/);
   assert.ok(prompt.length <= 23100, prompt.length + " characters");
 });
