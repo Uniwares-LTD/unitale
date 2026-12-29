@@ -20,6 +20,8 @@ const count = z.number().int().nonnegative().safe();
 // Browser-generated once per intended action and reused on every retry of it.
 const key = z.uuid();
 const category = z.enum(["story", "style", "reference", "page"]);
+/** The stages that lock while a book is made (R06), in the order they lock. */
+export const bookletLockStages = ["story", "style", "references"] as const;
 
 export const bookletQuoteCommandSchema = z.strictObject({
   action: z.literal("quote"),
@@ -488,6 +490,8 @@ export const bookletConversationSchema = z.object({
     })
     .nullable()
     .default(null),
+  // The stages this book can no longer change (R06), so a change to them is refused first.
+  locked: z.array(z.enum(bookletLockStages)).default([]),
   turns: z.array(
     z.object({
       requestId: z.uuid(),

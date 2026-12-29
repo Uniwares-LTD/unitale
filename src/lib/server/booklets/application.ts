@@ -17,6 +17,7 @@ import {
   type BookletPackage,
 } from "../../../project/booklets/contracts";
 import {
+  bookletLockStages,
   bookletProductionCommandSchema,
   bookletQuoteCommandSchema,
   bookletStartCommandSchema,
@@ -2994,6 +2995,9 @@ export function bookletApplication(
         }),
         pictures,
         change: await changeScope(p, turns.at(-1)),
+        locked: bookletLockStages.filter((stage) =>
+          bookletStageLocked(p, stage),
+        ),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,
