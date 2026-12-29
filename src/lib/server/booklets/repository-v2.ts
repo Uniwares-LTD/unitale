@@ -876,14 +876,23 @@ export function bookletRepositoryV2(
     const made = p.subjects.flatMap((s) =>
       s.artifacts
         .filter((a) => targetIds.includes(a.id))
-        .map((a) => ({ of: s.kind, kind: a.kind })),
+        .map((a) => ({ id: s.id, of: s.kind, kind: a.kind })),
     );
+    // Only what the creator named: other work remade on the way keeps the general answer.
+    const change = (
+      (p.checkpoint as Record<string, unknown> | null)?.humanInteraction as
+        { change?: { category?: string; subjects?: string[] } } | undefined
+    )?.change;
+    const named = (m: { id: string; of: string }) =>
+      m.of === "style-sample"
+        ? change?.category === "style"
+        : change?.category === "reference" && !!change.subjects?.includes(m.id);
     const later = made.some((m) => m.of === "style-sample")
       ? ["page", "character", "location"]
       : ["page"];
     return (
       made.length > 0 &&
-      made.every((m) => m.kind === "reference") &&
+      made.every((m) => m.kind === "reference" && named(m)) &&
       !p.subjects.some(
         (s) =>
           later.includes(s.kind) &&

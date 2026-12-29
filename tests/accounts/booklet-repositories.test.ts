@@ -1974,6 +1974,22 @@ test("booklet repositories preserve embedded identities and transactional bounda
                             .collection("bookletProductions")
                             .updateOne({ _id: p._id as never }, update);
                         await pages({ $pull: { subjects: { kind: "page" } } });
+                        // Work the change did not name is not the creator's change to show.
+                        const change = (category: string, subjects: string[]) =>
+                          pages({
+                            $set: {
+                              "checkpoint.humanInteraction.change": {
+                                category,
+                                subjects,
+                              },
+                            },
+                          });
+                        await change("style", ["style-sample-1"]);
+                        await assert.rejects(
+                          again(),
+                          /Go on with the creator's change: reference-dispatch-character-made/,
+                        );
+                        await change("reference", [subjectId]);
                         await assert.rejects(
                           again(),
                           /Show the creator their change with request_human once all they named is made: reference-dispatch-character-made already made this and it is accepted\./,
