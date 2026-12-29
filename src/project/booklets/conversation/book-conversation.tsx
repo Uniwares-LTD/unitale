@@ -93,6 +93,7 @@ import {
   continuable,
   useDoneText,
   useLongWait,
+  usePauseHelp,
   usePauseText,
   useStepText,
 } from "./page-messages";
@@ -278,6 +279,11 @@ export function BookConversation({
   // The step's drafted line (S9), else the stage's text.
   const stepText = useStepText();
   const pauseText = usePauseText();
+  const pauseHelp = usePauseHelp();
+  // What to do about the pause, under its cause or the Manager's own sentence (#251).
+  const pauseNext = data.pauseReason
+    ? t("m241ec0ed82b1")
+    : pauseHelp(data.pause ?? "general");
   const doneText = useDoneText();
   const waitText =
     restarting !== null
@@ -1057,6 +1063,9 @@ export function BookConversation({
                 <p className="text-pretty" dir="auto">
                   {data.pauseReason}
                 </p>
+              )}
+              {!expired && data.state === "in-progress" && pauseNext && (
+                <p className="text-pretty">{pauseNext}</p>
               )}
               {!expired &&
                 data.state === "in-progress" &&
