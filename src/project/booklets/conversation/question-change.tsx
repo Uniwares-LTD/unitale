@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { Notice, SubmitButton } from "@/components/page-patterns";
@@ -26,6 +26,7 @@ import {
 import { creditsMayHaveChanged } from "./credit-balance";
 import type { BookletReply } from "../turn-contract";
 import { ChangeEffect } from "./change-notes";
+import { changeStartCommand } from "./change-start";
 
 type Scope = NonNullable<BookletConversation["change"]>;
 type Asked = { requestId: string; key: string; reply: BookletReply };
@@ -69,6 +70,9 @@ export function useQuestionChange(
   const [quoting, setQuoting] = useState(false);
   // A price that arrives after Cancel is not shown: it would lock the text again (#251).
   const pricing = useRef(0);
+  // The same for a start that ends after its question's change was cleared: this
+  // outlives the questions (#256, limit 5).
+  const starts = useRef(0);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   // An unknown start outcome keeps its exact command for a same-key retry.
@@ -90,15 +94,18 @@ export function useQuestionChange(
 
   async function review(
     next: Asked,
-    wanted: string[] = subjects,
+    wanted?: string[],
     looks = about === "look",
   ) {
-    if (!scope || quoting) return;
+    // Another question's change starts afresh; the same one is priced once at a time.
+    const fresh = asked?.requestId !== next.requestId;
+    if (!scope || (quoting && !fresh)) return;
     // Words edited after a failed price are a new change: it is asked about again.
     if (asked && JSON.stringify(next.reply) !== JSON.stringify(asked.reply)) {
       setAbout(null);
       looks = false;
     }
+    wanted ??= fresh ? available : subjects;
     // Nothing ticked has no price: priced again, it is offered as at first, none ticked.
     const none = choosable && !wanted.length;
     const chosen = none ? available : wanted;
@@ -124,8 +131,8 @@ export function useQuestionChange(
         },
       });
       if (turn !== pricing.current) return;
-      const ticked = picked && !none ? chosen : firstTicked(scope);
-      if (choosable && !picked) setPicked(ticked);
+      const ticked = picked && !none && !fresh ? chosen : firstTicked(scope);
+      if (choosable && (!picked || fresh)) setPicked(ticked);
       setQuote({
         requestId,
         subjects: ticked,
@@ -145,35 +152,35 @@ export function useQuestionChange(
   }
 
   async function start() {
-    if (!scope || !asked || !quote || starting) return;
-    const command: BookletProductionCommand = unsent ?? {
-      action: "start-revision",
-      requestId: quote.requestId,
-      expectedVersion: quote.version,
-      category: scope.category,
-      subjects: quote.subjects,
-      quoteHash: quote.quoteHash,
-      acceptedCredits: quote.credits,
-      question: asked,
-    };
+    if (!asked || !quote || starting) return;
+    const command = changeStartCommand(unsent, scope, quote, asked);
+    if (!command) return;
     setProblem(null);
     setStarting(true);
+    const turn = ++starts.current;
     try {
       await api(path, bookletRunReferenceSchema, {
         method: "POST",
         body: command,
         timeoutMs: 60000,
       });
+      if (turn !== starts.current) return;
       setUnsent(null);
       setQuote(null);
       setAsked(null);
       onStarted(asked.reply);
     } catch (error) {
+      if (turn !== starts.current) return;
       creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") {
         setUnsent(null);
-        await review(asked);
+        // Its question closed: there is nothing left to price, so the card says so.
+        if (scope) await review(asked);
+        else {
+          setQuote(null);
+          setProblem("changed");
+        }
       } else if (code === "BOOKLET_START_PENDING") {
         setUnsent(command);
         setProblem(
@@ -191,7 +198,7 @@ export function useQuestionChange(
         setProblem("unknown");
       }
     } finally {
-      setStarting(false);
+      if (turn === starts.current) setStarting(false);
     }
   }
 
@@ -213,8 +220,10 @@ export function useQuestionChange(
     else setQuote((old) => (old ? { ...old, subjects: [] } : old));
   }
 
-  function cancel() {
+  const cancel = useCallback(() => {
     pricing.current++;
+    starts.current++;
+    setStarting(false);
     setQuoting(false);
     setPicked(null);
     setAbout(null);
@@ -222,13 +231,14 @@ export function useQuestionChange(
     setAsked(null);
     setUnsent(null);
     setProblem(null);
-  }
+  }, []);
 
   return {
     offered: scope !== null,
     asked,
-    // The question moved on: its price is no longer offered.
-    quote: scope ? quote : null,
+    // The question moved on: its price is no longer offered, unless its start is
+    // being retried.
+    quote: scope || unsent ? quote : null,
     soldOut: !!asked && !!scope?.soldOut,
     // Asked before any price; answered with "words", the change is refused.
     asking: storyLocked && !!asked && !!scope && !scope.soldOut && !about,
@@ -360,7 +370,8 @@ export function QuestionChangeQuote({
   return (
     <div className="space-y-3" role="status">
       {problem && <Notice tone="error" title={problemText[problem]} />}
-      {/* Without a price there is no card: the creator can still ask again or decline. */}
+      {/* Without a price there is no card: the creator can still ask again or decline,
+          and once the question closed, dismiss the message. */}
       {!quote && onReprice && (
         <div className="flex flex-wrap gap-2">
           <SubmitButton
@@ -380,6 +391,16 @@ export function QuestionChangeQuote({
             {cancelLabel ?? t("m19766ed6ccb2")}
           </Button>
         </div>
+      )}
+      {problem && !quote && !onReprice && (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-(--control-touch-sm)"
+          onClick={state.cancel}
+        >
+          {t("m19766ed6ccb2")}
+        </Button>
       )}
       {quote && (
         <>
@@ -467,8 +488,12 @@ export function QuestionChangeQuote({
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
                 // A start that may be saved is tried again, not declined: its
-                // confirmation is already the question's answer.
-                disabled={state.starting || state.retrying}
+                // confirmation is already the question's answer. Once the question
+                // closed, Cancel only dismisses the card.
+                disabled={
+                  state.starting ||
+                  (state.retrying && onCancel !== state.cancel)
+                }
                 onClick={onCancel}
               >
                 {cancelLabel ?? t("m19766ed6ccb2")}

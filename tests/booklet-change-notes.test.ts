@@ -177,7 +177,7 @@ test("the reply box shows both: the checkpoint's line, and the hint once text is
       onSend: async () => null,
       change: null,
       locked,
-      onChangeStarted() {},
+      changing: { quote: null, problem: null, starting: false, choices: [] },
       onSendLate: async () => null,
       refocusRef: { current: false },
     } as unknown as React.ComponentProps<typeof ReplyDock>;

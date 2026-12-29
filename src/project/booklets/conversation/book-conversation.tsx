@@ -437,6 +437,38 @@ export function BookConversation({
     return run;
   }, [initial.productionId, accept]);
 
+  // R06 at a question: the change's price and its Confirm live here, not in the reply
+  // box. A start that waits past the step's end (BOOKLET_START_PENDING) closes the
+  // question, and the reply box is keyed on the open question, so it is mounted afresh:
+  // kept here, the card keeps its message and its Try again (#256, limit 5).
+  const changing = useQuestionChange(
+    data.productionId,
+    open ? data.change : null,
+    (reply) => {
+      if (open) setShown({ requestId: open.requestId, reply });
+      clearSubmittedDraft(reply);
+      pinned.current = true;
+      setAwaiting(true);
+      void refresh();
+    },
+  );
+  const changeAsked = changing.asked;
+  const resetChange = changing.cancel;
+  const { turns } = data;
+  // A new question replaces an earlier one's change, and so does any other answer to its
+  // own question, whenever the page learns of it. In a layout effect, so it runs before
+  // the reply box prices the new question's own proposal and never clears that.
+  useLayoutEffect(() => {
+    if (!changeAsked) return;
+    const { requestId, reply } = changeAsked;
+    const given = turns.find((turn) => turn.requestId === requestId)?.reply;
+    if (
+      (open && open.requestId !== requestId) ||
+      (given && encodeReply(given) !== encodeReply(reply))
+    )
+      resetChange();
+  }, [open, turns, changeAsked, resetChange]);
+
   // A woken long poll carries the conversation. `sentAt` is when the poll was sent,
   // which is before the server read it. While a read is in flight, or after a read
   // sent later than the poll was shown, the poll's copy cannot be placed in order:
@@ -1206,12 +1238,16 @@ export function BookConversation({
               }}
             />
           )}
-        {replyBoxShown({
-          completed: data.completed,
-          paused,
-          expired,
-          active: !!open || working || confirming,
-        }) && (
+        {/* A saved change waiting for Try again keeps its card, also once the step it
+              waited for has ended and the book reads as paused (#256, limit 5). */}
+        {(changing.retrying ||
+          (!open && !!changing.problem) ||
+          replyBoxShown({
+            completed: data.completed,
+            paused,
+            expired,
+            active: !!open || working || confirming,
+          })) && (
           <ReplyDock
             key={open?.requestId ?? (expired ? "late" : "none")}
             productionId={data.productionId}
@@ -1227,15 +1263,9 @@ export function BookConversation({
             reviewDrafts={reviewDrafts}
             setReviewDrafts={setReviewDrafts}
             onSend={sendReply}
+            changing={changing}
             change={open ? data.change : null}
             locked={data.locked}
-            onChangeStarted={(reply) => {
-              if (open) setShown({ requestId: open.requestId, reply });
-              clearSubmittedDraft(reply);
-              pinned.current = true;
-              setAwaiting(true);
-              void refresh();
-            }}
             late={expired && !working ? last : null}
             onSendLate={sendLate}
             refocusRef={refocusReply}
@@ -1309,9 +1339,9 @@ export function ReplyDock({
   reviewDrafts,
   setReviewDrafts,
   onSend,
+  changing,
   change,
   locked,
-  onChangeStarted,
   late,
   onSendLate,
   refocusRef,
@@ -1328,11 +1358,12 @@ export function ReplyDock({
   reviewDrafts: ReviewDrafts;
   setReviewDrafts: Dispatch<SetStateAction<ReviewDrafts>>;
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
+  // The price of the change proposed at this question, kept by the page (see above).
+  changing: ReturnType<typeof useQuestionChange>;
   // G21: what the open turn's proposed change revises, priced before it starts.
   change: BookletConversation["change"];
   // The stages this book can no longer change (R06).
   locked: BookletConversation["locked"];
-  onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
   onSendLate: (turn: Turn, text: string) => Promise<null | SendProblem>;
@@ -1349,8 +1380,6 @@ export function ReplyDock({
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
   const format = useFormatter();
-  // G21: Manager proposals are priced directly; typed text is not priced by the page.
-  const changing = useQuestionChange(productionId, change, onChangeStarted);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
