@@ -1825,6 +1825,120 @@ export function bookletRepositoryV2(
         };
       });
     },
+    /** Read-only batch of correction summaries for the already-loaded production (#271).
+     * Avoids one transaction and one full-payload work scan per root on late turns. */
+    async getCorrections(p: ProductionV2, rootIds: string[]) {
+      if (!rootIds.length) return [];
+      const parsed = rootIds.map((rootId) =>
+        z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .parse(rootId),
+      );
+      const projection = {
+        _id: 0,
+        correction: 1,
+        targetIds: 1,
+        actionKey: 1,
+        correctionRootId: 1,
+        service: 1,
+        operation: 1,
+        category: 1,
+      } as const;
+      const rows = await work
+        .find(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            correctionRootId: { $in: parsed },
+          },
+          { projection },
+        )
+        .toArray();
+      const byRoot = new Map<string, WorkV2>();
+      for (const row of rows)
+        if (!byRoot.has(row.correctionRootId))
+          byRoot.set(row.correctionRootId, row);
+      const ordered = parsed.map((rootId) => {
+        const row = byRoot.get(rootId);
+        if (!row) throw bookletMissing("correction rootId", rootId);
+        return { rootId, row };
+      });
+      const defaultFundings = [
+        ...new Set([p.revisionChargeId ?? "platform", "platform"]),
+      ];
+      let charges: string[] | undefined;
+      const resolved: { rootId: string; row: WorkV2; funding: string }[] = [];
+      for (const { rootId, row } of ordered) {
+        let funding = defaultFundings.find(
+          (candidate) => correctionRoot(p, row, candidate) === rootId,
+        );
+        if (!funding) {
+          if (!charges) {
+            charges = (
+              await db
+                .collection<{ _id: string }>("consumptionCharges")
+                .find(
+                  { uid: actor.uid, orderId: p.orderId, kind: "revision" },
+                  { projection: { _id: 1 } },
+                )
+                .toArray()
+            ).map((charge) => charge._id);
+          }
+          funding = charges.find(
+            (candidate) => correctionRoot(p, row, candidate) === rootId,
+          );
+        }
+        if (!funding)
+          throw bookletConflict(
+            "Pause: the correction funding identity is unavailable.",
+          );
+        resolved.push({ rootId, row, funding });
+      }
+      const allTargetIds = [
+        ...new Set(resolved.flatMap(({ row }) => row.targetIds)),
+      ];
+      const candidates = allTargetIds.length
+        ? await work
+            .find(
+              {
+                ownerId: actor.uid,
+                productionId: p._id,
+                targetIds: { $in: allTargetIds },
+                status: { $ne: "registered" },
+              },
+              { projection },
+            )
+            .toArray()
+        : [];
+      return resolved.map(({ rootId, row, funding }) => {
+        const family =
+          row.category === "paidImage" || row.service === "image-executor"
+            ? "image"
+            : "llm";
+        const targetSet = new Set(row.targetIds);
+        const history = candidates.filter(
+          (previous) =>
+            previous.service === row.service &&
+            previous.operation === row.operation &&
+            previous.category === row.category &&
+            previous.targetIds.some((targetId) => targetSet.has(targetId)) &&
+            previous.correctionRootId === correctionRoot(p, previous, funding),
+        );
+        return {
+          rootId,
+          family,
+          targetIds: row.targetIds,
+          used: Math.max(
+            0,
+            ...row.targetIds.map(
+              (targetId) => correctionActions(history, targetId).size,
+            ),
+          ),
+          limit: correctionLimit(p, family),
+        };
+      });
+    },
     registerWork(
       productionId: string,
       input: Mutation & z.input<typeof workRegistrationV2Schema>,
