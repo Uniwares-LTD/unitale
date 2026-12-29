@@ -4069,11 +4069,22 @@ test("booklet exchange", async (t) => {
         assert.equal(waiting.next, "wait", brief(waiting));
         assert.match(waiting.waitForm, /^Booklet retry wait [a-f0-9]{64}$/);
         await db.collection("bookletWork").deleteOne({ callId: "call-retry" });
-        const paused = await exchange({
+        const pausing = {
           fence: waiting.fence,
-          decision: { reason: "Stop here.", actions: [{ action: "pause" }] },
-        });
+          decision: {
+            reason: "Stop here.",
+            actions: [{ action: "pause", cause: "check_unclear" }],
+          },
+        };
+        const paused = await exchange(pausing);
         assert.equal(paused.next, "pause", brief(paused));
+        // The named cause reaches the Run's outcome beside the reason (#271).
+        assert.deepEqual(
+          ((r) => [r.code, r.reason, r.cause])(JSON.parse(paused.result)),
+          ["paused", "Stop here.", "check_unclear"],
+        );
+        // A resend answers with the same cause.
+        assert.equal((await exchange(pausing)).result, paused.result);
         // A Dify step must be the last action (S4).
         const order = await exchange({
           fence: paused.fence,
@@ -8206,6 +8217,26 @@ test("booklet exchange", async (t) => {
           assert.equal(paused.next, "pause", brief(paused));
           assert.equal(JSON.parse(paused.result).status, "partial");
           assert.equal(paused.carry, "");
+          // Answers the app cannot read save nothing: after eight, the next one stops the Run
+          // as the guard stops any other steps without progress (#271).
+          const idle = (await production()).checkpoint.idle ?? 0;
+          let answer: any;
+          let sent = 0;
+          do
+            answer = await graph(JSON.stringify({ fence: await fenceNow() }), {
+              reason: "Cut short.",
+              decision: '[{"action":"pause"',
+            });
+          while (++sent < 12 && answer.next !== "pause");
+          assert.equal(sent, 9 - idle, brief(answer));
+          assert.equal(answer.code, "loop_guard");
+          assert.match(JSON.parse(answer.view).text, /made no progress/);
+          // Continue starts counting again.
+          const resumed = await graph(
+            JSON.stringify({ fence: await fenceNow() }),
+            { reason: "Cut short.", decision: '[{"action":"pause"' },
+          );
+          assert.equal(resumed.next, "decide-strong", brief(resumed));
         } finally {
           exchangeResultWait.answerMs = wait;
         }

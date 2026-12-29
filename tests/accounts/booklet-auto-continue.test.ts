@@ -350,7 +350,7 @@ test("booklet auto continue", async (t) => {
         const stopped = await endRun(db, started.runId, "step_budget");
         const before = await app.conversation(started.productionId);
         assert.equal(before.autoContinue, true);
-        assert.equal(before.pause, "general");
+        assert.equal(before.pause, "run-length");
         await db
           .collection("accountAccess")
           .updateOne(
@@ -406,7 +406,7 @@ test("booklet auto continue", async (t) => {
         );
         assert.equal(
           (await app.conversation(started.productionId)).pause,
-          "general",
+          "run-length",
         );
         // The creator's own Continue still works, and a Run that ended otherwise resets.
         await app.command(started.productionId, {

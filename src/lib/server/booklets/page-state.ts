@@ -209,10 +209,12 @@ export async function bookletPageState(
     stopped,
     repeated,
     textSpent: textAllowanceSpent(production),
+    cause: outcome.cause,
   });
   // The Manager's own pause carries a readable reason its prompt writes for the
   // creator; the page shows it under the general pause message only, never under
-  // a charge or stopped-step message that took precedence (owner decision 2026-12-15).
+  // a charge or stopped-step message that took precedence (owner decision 2026-12-15),
+  // nor under the translated message of a cause it named (#271, 2026-12-23).
   const reason =
     pause === "general" &&
     outcome.code === "paused" &&
@@ -226,8 +228,9 @@ export async function bookletPageState(
   // a refusal, or the fourth Run in a row, shows the pause with its button.
   let autoContinue = false;
   if (
-    ((pause === "general" && outcome.code === "step_budget") ||
-      (pause === "provider-error" && workflowCrashed(latest))) &&
+    (pause === "run-length" ||
+      ((pause === "provider-error" || pause === "service-busy") &&
+        workflowCrashed(latest))) &&
     latest.autoContinue?.state === "due" &&
     Date.now() - latest.autoContinue.at.getTime() < autoContinueShowMs
   )
@@ -311,6 +314,7 @@ export function outcomeOf(job: Pick<AiJob, "execution">) {
     reason?: unknown;
     message?: unknown;
     usageReason?: unknown;
+    cause?: unknown;
   } = {};
   try {
     const raw = job.execution?.outputs?.booklet_result;

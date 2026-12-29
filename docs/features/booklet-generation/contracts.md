@@ -97,7 +97,9 @@ for its call allowance, 8 text and 2 image calls per item (`changeAllowances`, s
 
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
 `GET /api/booklets?section=default` returns the default package and available
-credits. `GET /api/booklets/{id}?section=conversation` returns the turns, their
+credits. `GET /api/booklets?section=balance` returns the available credits alone, for
+the balance line on the book pages: read once per visit, per new Run, after a paid start that failed and on return to
+the tab, never with the conversation's polling. `GET /api/booklets/{id}?section=conversation` returns the turns, their
 statuses and their authentic replies.
 An in-flight or uncertain native submission is exposed as `confirming` without
 a reply. The transcript includes a reply after the recorded submission and any

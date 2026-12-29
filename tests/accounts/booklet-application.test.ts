@@ -2239,6 +2239,8 @@ test("booklet application facade", async (t) => {
           ...scope,
         })) as { quoteHash: string; credits: number; availableCredits: number };
         assert.deepEqual([quote.credits, quote.availableCredits], [3, 6]);
+        // #251: the balance line reads the credits alone, and drops with the charge.
+        assert.deepEqual(await app.balance(), { availableCredits: 6 });
         const run = (await app.command(id, {
           action: "start-revision",
           ...scope,
@@ -2246,6 +2248,7 @@ test("booklet application facade", async (t) => {
           acceptedCredits: quote.credits,
         })) as { productionId: string };
         assert.equal(run.productionId, id);
+        assert.deepEqual(await app.balance(), { availableCredits: 3 });
         const p = await db
           .collection("bookletProductions")
           .findOne({ _id: id as never });
@@ -2472,6 +2475,12 @@ test("booklet application facade", async (t) => {
                       currentRevisionId: "rev-" + name,
                       acceptedRevisionId: null,
                     },
+                    {
+                      id: name + "-description",
+                      kind: "description",
+                      currentRevisionId: `rev-${name}-description`,
+                      acceptedRevisionId: `rev-${name}-description`,
+                    },
                   ],
                 })),
               },
@@ -2494,6 +2503,19 @@ test("booklet application facade", async (t) => {
           },
           3,
         );
+        // Olive was renamed: the list of what may change says so (#251).
+        await db.collection("bookletRevisions").insertOne({
+          _id: "rev-olive-description" as never,
+          documentVersion: 2,
+          ownerId: owner.uid,
+          productionId: id,
+          artifactId: "olive-description",
+          subjectId: "olive",
+          kind: "description",
+          ordinal: 2,
+          content: { kind: "description", name: "Ivy" },
+          assets: [],
+        });
         const spend = (subjectId: string) =>
           db.collection("consumptionAllocations").insertOne({
             _id: ("used-" + subjectId) as never,
@@ -2503,11 +2525,12 @@ test("booklet application facade", async (t) => {
             funding: { kind: "included" },
             revoked: false,
           });
+        assert.deepEqual((await app.conversation(id)).locked, []);
         await spend("olive");
         assert.deepEqual(await change(), {
           category: "reference",
           subjects: [
-            { id: "olive", label: "olive", soldOut: true },
+            { id: "olive", label: "Ivy", soldOut: true },
             { id: "rusty", label: "rusty", soldOut: false },
           ],
           soldOut: false,
@@ -2529,6 +2552,7 @@ test("booklet application facade", async (t) => {
           },
         );
         assert.equal(await change(), null);
+        // The page is told, so a new name or title is refused before any price (#309).
         assert.deepEqual((await app.conversation(id)).locked, ["story"]);
       },
     );
@@ -3754,7 +3778,7 @@ test("booklet application facade", async (t) => {
     );
 
     await t.test(
-      "#251: a finished character's line uses its current name",
+      "#251: a renamed character is shown by its current name everywhere",
       async () => {
         const { db, app, id } = await finishedBook(30);
         const character = (key: string, label: string) => ({
@@ -3804,6 +3828,8 @@ test("booklet application facade", async (t) => {
           {
             $set: {
               lifecycleState: "in-progress",
+              currentManifestRevisionId: null,
+              stageLocks: { story: null, style: null, references: null },
               subjects: [
                 character("squirrel", "Squirrel"),
                 character("owl", "Owl"),
@@ -3815,6 +3841,27 @@ test("booklet application facade", async (t) => {
         // Renamed: the new name. Too long to show, or not the owner's: the label.
         assert.deepEqual(
           (await app.conversation(id)).finished.map((done) => done.label),
+          ["Hazel", "Owl", "Fox"],
+        );
+        // Book details says the same, also in its list of what may change.
+        const { orderId } = (await db
+          .collection("bookletProductions")
+          .findOne({ _id: id as never }))!;
+        await db
+          .collection("consumptionOrders")
+          .updateOne(
+            { _id: orderId },
+            { $set: { "value.state": "started", locks: [] } },
+          );
+        const view = await app.view(id);
+        assert.deepEqual(
+          view.subjects.map((s) => s.label),
+          ["Hazel", "Owl", "Fox"],
+        );
+        assert.deepEqual(
+          view.actions.revisions
+            .find((r) => r.category === "reference")
+            ?.subjects.map((s) => s.label),
           ["Hazel", "Owl", "Fox"],
         );
       },

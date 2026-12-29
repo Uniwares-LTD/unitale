@@ -23,6 +23,7 @@ import {
   type BookletConversation,
   type BookletProductionCommand,
 } from "../application-contract";
+import { creditsMayHaveChanged } from "./credit-balance";
 import type { BookletReply } from "../turn-contract";
 import { ChangeEffect } from "./change-notes";
 
@@ -51,6 +52,8 @@ export function useQuestionChange(
   productionId: string,
   scope: Scope | null,
   onStarted: (reply: BookletReply) => void,
+  // Names, the title and the story can no longer change in this book (R06, #309).
+  storyLocked = false,
 ) {
   const path = `/api/booklets/${encodeURIComponent(productionId)}`;
   const [asked, setAsked] = useState<Asked | null>(null);
@@ -73,6 +76,10 @@ export function useQuestionChange(
   // Characters and places are changed one by one (R06): the creator says which of the
   // shown ones the change is for. None is ticked until they choose (#251).
   const [picked, setPicked] = useState<string[] | null>(null);
+  // Under a locked story the creator says what the change is about before it is priced.
+  // The text is not read to guess it: a new name or title sold as a new picture redrew
+  // the picture, changed nothing they asked for, and could leave the book stuck (#309).
+  const [about, setAbout] = useState<"look" | "words" | null>(null);
   const choosable = choosesFrom(scope);
   const available = (scope?.subjects ?? [])
     .filter((subject) => !choosable || !subject.soldOut)
@@ -81,8 +88,17 @@ export function useQuestionChange(
     (id) => !choosable || !picked || picked.includes(id),
   );
 
-  async function review(next: Asked, wanted: string[] = subjects) {
+  async function review(
+    next: Asked,
+    wanted: string[] = subjects,
+    looks = about === "look",
+  ) {
     if (!scope || quoting) return;
+    // Words edited after a failed price are a new change: it is asked about again.
+    if (asked && JSON.stringify(next.reply) !== JSON.stringify(asked.reply)) {
+      setAbout(null);
+      looks = false;
+    }
     // Nothing ticked has no price: priced again, it is offered as at first, none ticked.
     const none = choosable && !wanted.length;
     const chosen = none ? available : wanted;
@@ -90,6 +106,7 @@ export function useQuestionChange(
     setProblem(null);
     // Nothing to price: no change is left for this part and none can be bought (#251).
     if (scope.soldOut) return;
+    if (storyLocked && !looks) return;
     setQuoting(true);
     const turn = ++pricing.current;
     try {
@@ -152,6 +169,7 @@ export function useQuestionChange(
       setAsked(null);
       onStarted(asked.reply);
     } catch (error) {
+      creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") {
         setUnsent(null);
@@ -177,6 +195,13 @@ export function useQuestionChange(
     }
   }
 
+  /** What the change is about: only how it looks is priced and can start. */
+  function choose(kind: "look" | "words") {
+    if (!asked) return;
+    setAbout(kind);
+    if (kind === "look") void review(asked, subjects, true);
+  }
+
   /** A different choice of characters or places is a different price. */
   function pick(id: string, on: boolean) {
     if (!scope || !asked || unsent) return;
@@ -192,6 +217,7 @@ export function useQuestionChange(
     pricing.current++;
     setQuoting(false);
     setPicked(null);
+    setAbout(null);
     setQuote(null);
     setAsked(null);
     setUnsent(null);
@@ -204,6 +230,10 @@ export function useQuestionChange(
     // The question moved on: its price is no longer offered.
     quote: scope ? quote : null,
     soldOut: !!asked && !!scope?.soldOut,
+    // Asked before any price; answered with "words", the change is refused.
+    asking: storyLocked && !!asked && !!scope && !scope.soldOut && !about,
+    refused: !!asked && about === "words",
+    choose,
     quoting,
     starting,
     problem,
@@ -219,6 +249,8 @@ export function useQuestionChange(
 export function QuestionChangeQuote({
   state,
   onCancel = state.cancel,
+  onDrop,
+  decline = false,
   cancelLabel,
   onReprice,
   replying = false,
@@ -226,6 +258,10 @@ export function QuestionChangeQuote({
   state: ReturnType<typeof useQuestionChange>;
   /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
   onCancel?: () => void;
+  /** Clears the refused typed words when the creator chooses to start over (#309). */
+  onDrop?: () => void;
+  /** Whether the typed words must answer the open question rather than be dropped (#309). */
+  decline?: boolean;
   /** The proposal's decline wording, so the button says what it does (G21). */
   cancelLabel?: string;
   /** Prices the proposal again after its price could not be read or changed (G21). */
@@ -255,6 +291,68 @@ export function QuestionChangeQuote({
           onClick={onCancel}
         >
           {t("m0c58a776bd06")}
+        </Button>
+      </div>
+    );
+  if (state.asking)
+    return (
+      <div className="space-y-3" role="status">
+        <FieldSet>
+          <FieldLegend variant="label">{t("ma843ce2fba82")}</FieldLegend>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-(--control-touch-sm) grow"
+              onClick={() => state.choose("look")}
+            >
+              {t("md5e06f4ea32b")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-(--control-touch-sm) grow"
+              onClick={() => state.choose("words")}
+            >
+              {t("m0620cc4cfa68")}
+            </Button>
+          </div>
+        </FieldSet>
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-h-(--control-touch-sm) w-full"
+          onClick={state.cancel}
+        >
+          {t("m19766ed6ccb2")}
+        </Button>
+      </div>
+    );
+  if (state.refused)
+    return (
+      <div className="space-y-3" role="status">
+        <Notice title={t("m2160622b8ebb")} />
+        {/* Where the words must answer the question, sending them would ask for the
+            refused change: the creator rewords them instead. */}
+        {!decline && onDrop && (
+          <Button
+            type="button"
+            className="min-h-(--control-touch-sm) w-full"
+            onClick={() => {
+              state.cancel();
+              onDrop();
+            }}
+          >
+            {t("m0c58a776bd06")}
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-(--control-touch-sm) w-full"
+          onClick={state.cancel}
+        >
+          {t("m19766ed6ccb2")}
         </Button>
       </div>
     );
