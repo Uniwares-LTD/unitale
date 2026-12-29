@@ -264,7 +264,7 @@ export function BookChangeDock({
           : lock === "busy"
             ? t("mba170f4811a0")
             : editing
-              ? t("m8095a559649e")
+              ? t("m7fe3b06b9aa1")
               : t("m2c9e3a1c3aee")}
       </p>
       {editing && offered.page && (

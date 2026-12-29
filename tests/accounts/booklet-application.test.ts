@@ -2498,6 +2498,7 @@ test("booklet application facade", async (t) => {
             funding: { kind: "included" },
             revoked: false,
           });
+        assert.deepEqual((await app.conversation(id)).locked, []);
         await spend("olive");
         assert.deepEqual(await change(), {
           category: "reference",
@@ -2524,6 +2525,8 @@ test("booklet application facade", async (t) => {
           },
         );
         assert.equal(await change(), null);
+        // The page is told, so a new name or title is refused before any price (#309).
+        assert.deepEqual((await app.conversation(id)).locked, ["story"]);
       },
     );
 

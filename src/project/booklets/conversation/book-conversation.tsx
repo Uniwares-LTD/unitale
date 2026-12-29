@@ -1226,6 +1226,7 @@ export function BookConversation({
             setReviewDrafts={setReviewDrafts}
             onSend={sendReply}
             change={open ? data.change : null}
+            storyLocked={data.locked.includes("story")}
             onChangeStarted={(reply) => {
               if (open) setShown({ requestId: open.requestId, reply });
               clearSubmittedDraft(reply);
@@ -1307,6 +1308,7 @@ function ReplyDock({
   setReviewDrafts,
   onSend,
   change,
+  storyLocked,
   onChangeStarted,
   late,
   onSendLate,
@@ -1326,6 +1328,7 @@ function ReplyDock({
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
   // R06: what a change typed at this question would revise, priced before it is sent.
   change: BookletConversation["change"];
+  storyLocked: boolean;
   onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
@@ -1342,7 +1345,37 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
-  const changing = useQuestionChange(productionId, change, onChangeStarted);
+  const changing = useQuestionChange(
+    productionId,
+    change,
+    onChangeStarted,
+    storyLocked,
+  );
+  // The typed words wait while their change is asked about, refused or priced.
+  const held = changing.asking || changing.refused || !!changing.quote;
+  // Each answer takes its button away, so the keyboard goes to what replaced it, or back
+  // to the text after Cancel.
+  const panel = changing.asking
+    ? "asking"
+    : changing.refused
+      ? "refused"
+      : changing.quote
+        ? "price"
+        : null;
+  const shown = useRef<typeof panel>(null);
+  const pricing = !panel && !!changing.asked;
+  useEffect(() => {
+    if (pricing || shown.current === panel) return;
+    shown.current = panel;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const control = panel
+      ? field.current
+          ?.closest("[data-slot=conversation-dock]")
+          ?.querySelector<HTMLElement>("[role=status] :is(button, input)")
+      : field.current;
+    control?.focus();
+  }, [panel, pricing]);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1700,9 +1733,9 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend && !changing.quote && !soldOut && !changing.quoting}
+          canSend={canSend && !held && !soldOut && !changing.quoting}
           pending={sending || changing.quoting}
-          readOnly={unconfirmed || !!changing.quote || soldOut}
+          readOnly={unconfirmed || held || soldOut}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}
