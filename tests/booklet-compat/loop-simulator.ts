@@ -177,8 +177,14 @@ export function simulator(
       if (
         data.error_strategy === "fail-branch" &&
         outgoing(id, "fail-branch").length
-      )
+      ) {
+        // Dify gives the failed node these two outputs on its fail branch.
+        pool.set(id, {
+          error_type: error instanceof Error ? error.name : "Error",
+          error_message: error instanceof Error ? error.message : String(error),
+        });
         return record("fail-branch");
+      }
       throw error;
     };
     switch (data.type) {

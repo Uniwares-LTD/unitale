@@ -3030,6 +3030,69 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   },
                 );
                 assert.equal(recovered.status, "succeeded");
+                // A call the provider refused made nothing (#251): failed at once, and an older
+                // unknown row is settled by the same trace. A server error stays unknown.
+                const refusal =
+                  "[models] Bad Request Error, You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.";
+                const outcome = (executionId: string) =>
+                  f.db.collection("bookletWork").findOne({
+                    productionId: p._id,
+                    service: "manager",
+                    "resultObservation.executionId": executionId,
+                  });
+                await observe({
+                  ...reason,
+                  id: "manager-refused",
+                  status: "exception",
+                  outputs: null,
+                  error: refusal,
+                });
+                assert.deepEqual(
+                  [
+                    (await outcome("manager-refused"))!.status,
+                    (await outcome("manager-refused"))!.retryable,
+                    (await outcome("manager-refused"))!.failureReason,
+                  ],
+                  [
+                    "failed",
+                    false,
+                    "The AI provider refused this request and made nothing (no credit).",
+                  ],
+                );
+                const older = {
+                  ...reason,
+                  id: "manager-older",
+                  status: "failed",
+                  outputs: null,
+                };
+                await observe({ ...older, error: "Error code: 500" });
+                assert.equal(
+                  (await outcome("manager-older"))!.status,
+                  "unknown",
+                );
+                const settled = await reconcileBookletWorkV2(
+                  f.db,
+                  actor,
+                  p._id,
+                  (await outcome("manager-older"))!.callId,
+                  AbortSignal.timeout(5000),
+                  {
+                    execution: async () => ({ kind: "ok", value: execution }),
+                    trace: async () => [
+                      {
+                        type: "node-observation",
+                        node: { ...older, error: refusal },
+                      },
+                    ],
+                  },
+                );
+                assert.equal(settled.status, "failed");
+                await f.db.collection("bookletWork").deleteMany({
+                  productionId: p._id,
+                  "resultObservation.executionId": {
+                    $in: ["manager-refused", "manager-older"],
+                  },
+                }); // Only these fixture rows, so the counts below stay as they were.
                 const reconciled = await bookletWorkUsageV2(
                   f.db,
                   await repo.getProduction(p._id),
