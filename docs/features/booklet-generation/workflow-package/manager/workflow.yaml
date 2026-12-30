@@ -51,6 +51,10 @@ workflow:
           start_node_id: turn
           logical_operator: and
           loop_variables:
+            - label: resent
+              var_type: number
+              value_type: constant
+              value: 0
             - label: done
               var_type: boolean
               value_type: constant
@@ -161,6 +165,33 @@ workflow:
           type: if-else
           title: route
           cases:
+            - case_id: resend
+              logical_operator: and
+              conditions:
+                - id: resend
+                  variable_selector:
+                    - exchange
+                    - text
+                  varType: string
+                  comparison_operator: start with
+                  value: Tool execution
+                - id: resend-left
+                  variable_selector:
+                    - actions
+                    - resent
+                  varType: number
+                  comparison_operator: <
+                  value: "10"
+            - case_id: lost
+              logical_operator: and
+              conditions:
+                - id: lost
+                  variable_selector:
+                    - exchange
+                    - text
+                  varType: string
+                  comparison_operator: start with
+                  value: Tool execution
             - case_id: decide
               logical_operator: and
               conditions:
@@ -1120,6 +1151,28 @@ workflow:
               config: {}
           timeout: 24
           timeout_unit: hour
+      - id: resend
+        type: custom
+        position:
+          x: 990
+          y: 500
+        parentId: actions
+        extent: parent
+        data:
+          type: assigner
+          title: resend
+          version: "2"
+          items:
+            - variable_selector:
+                - actions
+                - resent
+              input_type: constant
+              operation: +=
+              value: 1
+          desc: The answer to this step was lost. The next turn sends the same step again.
+          selected: false
+          isInLoop: true
+          loop_id: actions
       - id: store-wait
         type: custom
         position:
@@ -1545,6 +1598,18 @@ workflow:
         source: route
         target: stop
         sourceHandle: finish
+        targetHandle: target
+      - id: route-resend-resend
+        type: custom
+        source: route
+        target: resend
+        sourceHandle: resend
+        targetHandle: target
+      - id: route-lost-uncertain
+        type: custom
+        source: route
+        target: uncertain
+        sourceHandle: lost
         targetHandle: target
       - id: route-false-uncertain
         type: custom
