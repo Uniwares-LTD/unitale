@@ -4015,13 +4015,27 @@ function fillStore(
       return found;
     },
     // Newest review first. A correction review's sources hold its baseline too: what it
-    // reviewed is the source with its target hash.
+    // reviewed is the source with its target hash. Subject-scoped reviews (including
+    // whole_book) name the parent subject id in coverage.targetIds (guards.ts:68-80).
     reviewed: async (ids) =>
       (await assessmentsWith(ids)).flatMap((row) => {
-        const targets = row.assessment.sources.filter((source) =>
-          (row.assessment.coverage?.targetIds ?? []).includes(
-            source.artifactId,
-          ),
+        const covered = row.assessment.coverage?.targetIds ?? [];
+        const subjects = Array.isArray(production.subjects)
+          ? (production.subjects as {
+              id: string;
+              artifacts?: { id: string }[];
+            }[])
+          : [];
+        const targets = row.assessment.sources.filter(
+          (source) =>
+            covered.includes(source.artifactId) ||
+            subjects.some(
+              (subject) =>
+                covered.includes(subject.id) &&
+                (subject.artifacts ?? []).some(
+                  (artifact) => artifact.id === source.artifactId,
+                ),
+            ),
         );
         const exact = targets.filter(
           (source) => source.contentHash === row.assessment.targetHash,

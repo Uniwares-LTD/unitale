@@ -648,6 +648,30 @@ test("booklet repositories preserve embedded identities and transactional bounda
             actor,
             p._id,
             jobId,
+            { ...mutation, key: "missing-revise-fields" },
+            {
+              childRequest: {
+                ...full,
+                items: [
+                  {
+                    itemId: "item-1",
+                    input: { instruction: "Revise without fields." },
+                  },
+                ],
+                sources: [citedSource],
+              },
+              targets: ["story-v2"],
+              correction,
+            },
+          ),
+          /selected target, baseline and feedback: missing target, baseline, feedback\./,
+        );
+        await assert.rejects(
+          registerBookletWorkV2(
+            f.db,
+            actor,
+            p._id,
+            jobId,
             { ...mutation, key: "corrective-registration" },
             {
               childRequest: { ...full, sources: [citedSource] },
