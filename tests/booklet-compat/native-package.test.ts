@@ -3873,7 +3873,7 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     "a row with needs_input made nothing",
     "the creator's earlier answers (the latest wins for what it was asked; alone it reopens no saved work)",
     'After "finish", or when the creator asked for no questions, skip the remaining checkpoints',
-    'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged: the app refuses it asked again',
+    'a "finish" in it stands for the rest of the book, and a checkpoint whose id is answered there is done while the work it shows is unchanged',
     "While humanInteraction.change is present, the app started the creator's change from their answer",
     "earliest first, instead of the smallest affected artifact",
     "Without it, typed text is an ordinary answer: use it for open work and revise nothing accepted",
@@ -4003,10 +4003,17 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
   assert.match(prompt, /unsafe for a child never offer "keep"/);
   assert.match(
     prompt,
-    /Never say a refused or unconfirmed change was applied\./,
+    /Never tell the creator that a refused or unconfirmed change was applied\./,
+  );
+  // A checkpoint is over once approved or passed (#271, 2026-12-30): beside the pause rule,
+  // the claim sentence made the Manager ask the style question over pictures half drawn: 23,103
+  // characters, and the cap moved to 23,150.
+  assert.match(
+    prompt,
+    /also done, never to be asked, once the creator approved that work or any work it comes before is saved/,
   );
   assert.doesNotMatch(prompt, /exhausted corrections/);
-  assert.ok(prompt.length <= 23100, prompt.length + " characters");
+  assert.ok(prompt.length <= 23150, prompt.length + " characters");
 });
 
 test("manifest.json's sha256 and bytes are those of each workflow file", () => {
