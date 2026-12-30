@@ -250,10 +250,13 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   `unknown`. Nothing can settle such a row, and completion refuses a book that holds one. Each
   specialist's node behind a failed model or picture call now reads its `error_message` (the image
   tool puts the error in its `text` instead) and answers `failed` with a fixed reason when the
-  provider answered HTTP 400, 401, 403, 404, 413, 422 or 429, or rejected the credentials. The normal
-  retry rules then apply. A timeout, 408, 409, 5xx or any other text stays `unknown`. The app applies the same rule to
-  the Manager's own turn (`providerRefusal`); a test keeps the copies equal. The error text follows
-  the plugin source and Dify's documentation; it has not been read from a real refusal on staging.
+  provider answered HTTP 400, 401, 403, 404, 413, 422 or 429, or the text names no credit, a rate limit or
+  rejected credentials. The normal retry rules then apply. A timeout, 408, 409, 5xx or any other text
+  stays `unknown`. The app applies the same rule to the Manager's own turn (`providerRefusal`); a test keeps
+  the copies equal. The no-credit text was read from both failed steps in staging Dify: "[models] Bad Request
+  Error, You have no credits remaining. …", with no HTTP status. The plugin gives "Bad Request
+  Error" to some server errors too, so that label alone proves nothing. The other wordings come from the plugin source
+  and the provider's SDK and have not been seen on staging.
 - **Typed-change pauses (staging 2026-12-21, inside 0.6.0).** A staging book paused twice: a
   concept that came back `needs_input` was resent as a revise of nothing, and after a story change
   typed at the checkpoint the app refused all other work for good (see the

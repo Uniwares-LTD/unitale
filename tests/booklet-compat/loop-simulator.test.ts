@@ -783,11 +783,11 @@ test("the Quality Reviewer's graph: one check runs today's path; two run the pic
   assert.equal(lost.result.status, "unknown");
   // A check the provider refused made nothing: it is failed, so the book is not held (#251).
   const noCredit =
-    "[openai] Rate Limit Error, Error code: 429 - {'error': {'type': 'insufficient_quota', 'code': 'insufficient_quota'}}";
+    "[models] Bad Request Error, You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.";
   const refused = await review(request(1), {}, ["assess"], noCredit);
   assert.equal(refused.result.status, "failed");
   assert.deepEqual(refused.result.items[0].limitations, [
-    "The AI provider refused this request and made nothing (HTTP 429, insufficient_quota).",
+    "The AI provider refused this request and made nothing (no credit).",
   ]);
   const both = ["assess-asked", "assess-picture"];
   assert.equal(

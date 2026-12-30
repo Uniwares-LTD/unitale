@@ -1519,9 +1519,13 @@ test("partial image outputs retain individual identities; lost results remain un
 
 test("a specialist reports a call the provider refused as failed, and any other lost call as unknown (#251)", () => {
   const cases = [
+    // The real text of the staging run of 2026-12-30.
+    "[models] Bad Request Error, You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+    "[models] Rate Limit Error, Rate limit reached for requests",
     "[openai] Rate Limit Error, Error code: 429 - {'error': {'message': 'You exceeded your current quota', 'type': 'insufficient_quota', 'param': None, 'code': 'insufficient_quota'}}",
     "Failed to generate image: Error code: 400 - {'error': {'code': 'moderation_blocked'}}",
     "[openai] Incorrect model credentials provided, please check and try again. ",
+    "[models] Bad Request Error, The server had an error while processing your request.",
     "Error code: 500 - {'error': {'code': 'server_error'}}",
     "Error code: 408 - timeout",
     "Error code: 4290",
@@ -1580,8 +1584,8 @@ test("a specialist reports a call the provider refused as failed, and any other 
     }
   }
   assert.deepEqual(cases.map(providerRefusal).map(Boolean), [
-    ...[true, true, true],
-    ...[false, false, false, false, false, false],
+    ...[true, true, true, true, true],
+    ...[false, false, false, false, false, false, false],
   ]);
   // A picture that arrived is never a refusal, whatever the text says.
   assert.equal(

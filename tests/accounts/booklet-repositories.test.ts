@@ -3033,7 +3033,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                 // A call the provider refused made nothing (#251): failed at once, and an older
                 // unknown row is settled by the same trace. A server error stays unknown.
                 const refusal =
-                  "[openai] Rate Limit Error, Error code: 429 - {'error': {'code': 'insufficient_quota'}}";
+                  "[models] Bad Request Error, You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.";
                 const outcome = (executionId: string) =>
                   f.db.collection("bookletWork").findOne({
                     productionId: p._id,
@@ -3056,7 +3056,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
                   [
                     "failed",
                     false,
-                    "The AI provider refused this request and made nothing (HTTP 429, insufficient_quota).",
+                    "The AI provider refused this request and made nothing (no credit).",
                   ],
                 );
                 const older = {
