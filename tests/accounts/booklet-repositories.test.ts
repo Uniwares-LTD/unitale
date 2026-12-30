@@ -5726,6 +5726,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
               (await f.v2.getCorrection("production-v2", paidRoot)).used,
               1,
             );
+            const current = await f.v2.getProduction("production-v2");
+            assert.deepEqual(await f.v2.getCorrections(current, []), []);
+            assert.deepEqual(
+              await f.v2.getCorrections(current, [rootId, paidRoot]),
+              [
+                await f.v2.getCorrection("production-v2", rootId),
+                await f.v2.getCorrection("production-v2", paidRoot),
+              ],
+            );
             await assert.rejects(
               f.write((m) =>
                 f.v2.dispatchWork("production-v2", {
