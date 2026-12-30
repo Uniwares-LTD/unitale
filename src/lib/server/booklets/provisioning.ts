@@ -1,4 +1,5 @@
 import "server-only";
+import { laneOf } from "./lanes-v2";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ClientSession, Db, Document } from "mongodb";
@@ -213,6 +214,18 @@ export async function provisionBookletPolicy(
     const toolName = String(node?.data.tool_name ?? "");
     if (node?.data.provider_type !== "workflow" || !providerId || !toolName)
       throw conflict(`The Manager has no Workflow Tool node for ${role}.`);
+    // K12: each picture lane runs the same specialist as the step alone.
+    if (
+      manager.graph.nodes.some(
+        (n) =>
+          laneOf(n.id).lane !== null &&
+          laneOf(n.id).node === `child-${role}` &&
+          (n.data.provider_type !== "workflow" ||
+            n.data.provider_id !== providerId ||
+            n.data.tool_name !== toolName),
+      )
+    )
+      throw conflict(`A picture lane for ${role} uses another Workflow Tool.`);
     const readTool = async () =>
       z
         .object({

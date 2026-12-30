@@ -241,9 +241,17 @@ export function strip<T>(value: T): T {
 
 function checkpointView(checkpoint: unknown, current: Map<string, string>) {
   if (!isObj(checkpoint)) return {};
-  // K11: a picture queue is the app's own; the Manager reads only `undrawn`.
-  const { journal, pictures: _pictures, kept, ...rest } = checkpoint;
-  void _pictures;
+  // K11, K12: a picture queue and its lanes are the app's own; the Manager reads only
+  // `undrawn`.
+  const {
+    journal,
+    pictures: _pictures,
+    lanes: _lanes,
+    laneUse: _laneUse,
+    kept,
+    ...rest
+  } = checkpoint;
+  void [_pictures, _lanes, _laneUse];
   return {
     ...strip(rest),
     // Which items the creator kept; their findings are for the reviewer.

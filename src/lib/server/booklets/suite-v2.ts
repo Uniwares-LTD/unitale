@@ -1,4 +1,5 @@
 import "server-only";
+import { laneOf } from "./lanes-v2";
 import { z } from "zod";
 import { fingerprint } from "../foundation/canonical";
 import { bookletConflict } from "./context";
@@ -92,6 +93,21 @@ export function validateBookletSuiteV2(
     )
       throw bookletConflict(
         "Suite child differs from the Manager workflow-tool binding.",
+      );
+    // K12: each picture lane runs the same specialist as the step alone.
+    if (
+      nodes.some(
+        (node) =>
+          node.id !== `child-${role}` &&
+          laneOf(node.id).node === `child-${role}` &&
+          (node.data.type !== "tool" ||
+            node.data.provider_type !== "workflow" ||
+            node.data.provider_id !== child.providerId ||
+            node.data.tool_name !== child.toolName),
+      )
+    )
+      throw bookletConflict(
+        "A picture lane differs from the Manager's own workflow-tool binding.",
       );
     toolIdentities.add(key);
     appIds.add(child.appId);
