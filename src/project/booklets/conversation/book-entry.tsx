@@ -21,6 +21,7 @@ import {
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Composer } from "@/project/components/conversation/composer";
+import { CreditBalance, creditsMayHaveChanged } from "./credit-balance";
 import { InspirationList } from "@/project/components/conversation/inspiration-list";
 import {
   bookStartLanguage,
@@ -330,6 +331,7 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
       clearPending();
       router.push(`/books/${encodeURIComponent(run.productionId)}`);
     } catch (error) {
+      creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       // Transient refusals such as rate limiting cannot settle an earlier attempt.
       if (
@@ -487,6 +489,12 @@ export function BookEntry({ ownerId }: { ownerId: string | null }) {
           }}
         />
       )}
+      {ownerId && (
+        // In view at the page end, like the book page's dock.
+        <div className="sticky bottom-0 z-20 bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <CreditBalance chargeKey={ownerId} />
+        </div>
+      )}
     </div>
   );
 }
@@ -536,7 +544,7 @@ export function BookEntryConsentCard({
       aria-describedby={pack ? priceId : undefined}
       size="sm"
       // Raised like the idea box so the next step stands out.
-      className="gap-2 rounded-(--x-unitale-radius-dialog) bg-card shadow-(--x-unitale-shadow-raised) ring-0 motion-safe:animate-in motion-safe:fade-in"
+      className="scroll-mb-12 gap-2 rounded-(--x-unitale-radius-dialog) bg-card shadow-(--x-unitale-shadow-raised) ring-0 motion-safe:animate-in motion-safe:fade-in"
     >
       <CardHeader>
         <CardTitle

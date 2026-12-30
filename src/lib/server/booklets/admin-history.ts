@@ -40,6 +40,8 @@ export type AdminHistoryEntry = {
   detail: string | null;
   /** The pause the owner's page showed; the page adds its current wording. */
   pause: PauseMessage | null;
+  /** The Manager's own sentence stood under that pause, in place of the general advice. */
+  said: boolean;
   error: boolean;
   ids: { label: string; value: string }[];
 };
@@ -418,6 +420,7 @@ export async function adminBookletHistory(
       title,
       detail: null,
       pause: null,
+      said: false,
       error: false,
       ids: [],
       ...rest,
@@ -573,6 +576,7 @@ export async function adminBookletHistory(
               : "final"
             : null,
         repeated: stopKey !== null && stopKey === previousStop,
+        cause: outcome.cause,
       });
     // The book keeps only its latest stop request, so what an older stopped Run
     // showed is not known and not guessed.
@@ -604,6 +608,7 @@ export async function adminBookletHistory(
             : `Work ended: ${settling ? job.execution!.status : job.status}`,
       {
         pause: quoted,
+        said: quoted === "general" && code === "paused" && !!text(reason),
         detail: lines(
           text(reason),
           code && `Code: ${code}`,

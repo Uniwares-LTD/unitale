@@ -869,14 +869,54 @@ export function bookletRepositoryV2(
   // until the book paused (#251, staging 2026-12-27).
   const finishBook = (callId: string) =>
     `Finish the book: ${callId} already made this and every page is accepted. Revise nothing more; index and save the book-manifest next unless it is saved, then review it with whole_book.`;
+  /** Whether a picture of a character, a place or the style has nothing after it yet:
+   * no page is begun and, for the style, no character or place is drawn. Read from the
+   * production alone. */
+  const nothingLater = (p: ProductionV2, targetIds: string[]) => {
+    const made = p.subjects.flatMap((s) =>
+      s.artifacts
+        .filter((a) => targetIds.includes(a.id))
+        .map((a) => ({ id: s.id, of: s.kind, kind: a.kind })),
+    );
+    // Only what the creator named: other work remade on the way keeps the general answer.
+    const change = (
+      (p.checkpoint as Record<string, unknown> | null)?.humanInteraction as
+        { change?: { category?: string; subjects?: string[] } } | undefined
+    )?.change;
+    const named = (m: { id: string; of: string }) =>
+      m.of === "style-sample"
+        ? change?.category === "style"
+        : change?.category === "reference" && !!change.subjects?.includes(m.id);
+    const later = made.some((m) => m.of === "style-sample")
+      ? ["page", "character", "location"]
+      : ["page"];
+    return (
+      made.length > 0 &&
+      made.every((m) => m.kind === "reference" && named(m)) &&
+      !p.subjects.some(
+        (s) =>
+          later.includes(s.kind) &&
+          s.artifacts.some(
+            (a) =>
+              a.currentRevisionId !== null &&
+              (s.kind === "page" || a.kind !== "description"),
+          ),
+      )
+    );
+  };
+  // Told also to revise later work when none was begun, the Manager sent three finished
+  // portraits again on every Continue (#251, staging 2026-12-28).
   const changeMade = async (
     p: ProductionV2,
     callId: string,
+    targetIds: string[],
     session: ClientSession,
   ) =>
-    (await onlyPageListLeft(p, session))
-      ? finishBook(callId)
-      : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
+    nothingLater(p, targetIds)
+      ? `Show the creator their change with request_human once all they named is made: ${callId} already made this and it is accepted. No later work is begun, so there is none to revise.`
+      : (await onlyPageListLeft(p, session))
+        ? finishBook(callId)
+        : `Go on with the creator's change: ${callId} already made this and it is accepted. Revise the later work it touches, or show the change to the creator.`;
   async function guardCreativeTargets(
     p: ProductionV2,
     targetIds: string[],
@@ -962,7 +1002,7 @@ export function bookletRepositoryV2(
           dispatch && (await changeAlreadyMade(p, dispatch, session));
         throw bookletConflict(
           made
-            ? await changeMade(p, made.callId, session)
+            ? await changeMade(p, made.callId, dispatch.targetIds, session)
             : `Choose a target in an open stage: the ${locked} stage is locked.`,
         );
       }
@@ -1097,6 +1137,20 @@ export function bookletRepositoryV2(
   }
   async function owned(productionId: string, session: ClientSession) {
     return context.owned(id.parse(productionId), session, 2);
+  }
+  /** The versions these sources name, read in one command, by id. */
+  async function citedRevisions(
+    sources: { revisionId: string }[],
+    session: ClientSession,
+  ) {
+    const rows = await readImmutables<RevisionV2>(
+      db,
+      "bookletRevisions",
+      actor.uid,
+      sources.map((source) => source.revisionId),
+      session,
+    );
+    return new Map(rows.map((row) => [row._id, row]));
   }
   async function readRevision(
     p: ProductionV2,
@@ -1351,6 +1405,18 @@ export function bookletRepositoryV2(
         citedBy: draft.artifactId,
         citedByRevision: draft._id,
       }));
+    // The walk ends at the accepted versions: they are read together, not one each.
+    const cited = await citedRevisions(
+      [
+        ...pending,
+        ...[...entries.values()].flatMap(({ artifact }) =>
+          artifact.acceptedRevisionId
+            ? [{ revisionId: artifact.acceptedRevisionId }]
+            : [],
+        ),
+      ],
+      session,
+    );
     while (pending.length) {
       const source = pending.pop()!;
       const entry = entries.get(source.artifactId);
@@ -1392,21 +1458,18 @@ export function bookletRepositoryV2(
               ? `Review and accept ${source.artifactId} first: ${source.citedBy} was made from it and it is not accepted yet. Then complete again.`
               : reviseFirst(source.citedBy, [source.artifactId]),
         );
-      const row =
-        selected.get(source.revisionId) ??
-        (await revisions.findOne(
-          {
-            ownerId: actor.uid,
-            productionId: p._id,
-            _id: source.revisionId,
-            artifactId: source.artifactId,
-            contentHash: source.contentHash,
-          },
-          { session },
-        ));
+      // Another version (kept, or not accepted yet): read with the rest still to check.
+      if (!cited.has(source.revisionId))
+        for (const [key, row] of await citedRevisions(
+          [source, ...pending].filter((next) => !cited.has(next.revisionId)),
+          session,
+        ))
+          cited.set(key, row);
+      const row = cited.get(source.revisionId);
       if (
         !entry ||
         !row ||
+        row.productionId !== p._id ||
         row.contentHash !== source.contentHash ||
         row.artifactId !== source.artifactId ||
         row.kind !== entry.artifact.kind ||
@@ -1785,6 +1848,120 @@ export function bookletRepositoryV2(
         };
       });
     },
+    /** Read-only batch of correction summaries for the already-loaded production (#271).
+     * Avoids one transaction and one full-payload work scan per root on late turns. */
+    async getCorrections(p: ProductionV2, rootIds: string[]) {
+      if (!rootIds.length) return [];
+      const parsed = rootIds.map((rootId) =>
+        z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .parse(rootId),
+      );
+      const projection = {
+        _id: 0,
+        correction: 1,
+        targetIds: 1,
+        actionKey: 1,
+        correctionRootId: 1,
+        service: 1,
+        operation: 1,
+        category: 1,
+      } as const;
+      const rows = await work
+        .find(
+          {
+            ownerId: actor.uid,
+            productionId: p._id,
+            correctionRootId: { $in: parsed },
+          },
+          { projection },
+        )
+        .toArray();
+      const byRoot = new Map<string, WorkV2>();
+      for (const row of rows)
+        if (!byRoot.has(row.correctionRootId))
+          byRoot.set(row.correctionRootId, row);
+      const ordered = parsed.map((rootId) => {
+        const row = byRoot.get(rootId);
+        if (!row) throw bookletMissing("correction rootId", rootId);
+        return { rootId, row };
+      });
+      const defaultFundings = [
+        ...new Set([p.revisionChargeId ?? "platform", "platform"]),
+      ];
+      let charges: string[] | undefined;
+      const resolved: { rootId: string; row: WorkV2; funding: string }[] = [];
+      for (const { rootId, row } of ordered) {
+        let funding = defaultFundings.find(
+          (candidate) => correctionRoot(p, row, candidate) === rootId,
+        );
+        if (!funding) {
+          if (!charges) {
+            charges = (
+              await db
+                .collection<{ _id: string }>("consumptionCharges")
+                .find(
+                  { uid: actor.uid, orderId: p.orderId, kind: "revision" },
+                  { projection: { _id: 1 } },
+                )
+                .toArray()
+            ).map((charge) => charge._id);
+          }
+          funding = charges.find(
+            (candidate) => correctionRoot(p, row, candidate) === rootId,
+          );
+        }
+        if (!funding)
+          throw bookletConflict(
+            "Pause: the correction funding identity is unavailable.",
+          );
+        resolved.push({ rootId, row, funding });
+      }
+      const allTargetIds = [
+        ...new Set(resolved.flatMap(({ row }) => row.targetIds)),
+      ];
+      const candidates = allTargetIds.length
+        ? await work
+            .find(
+              {
+                ownerId: actor.uid,
+                productionId: p._id,
+                targetIds: { $in: allTargetIds },
+                status: { $ne: "registered" },
+              },
+              { projection },
+            )
+            .toArray()
+        : [];
+      return resolved.map(({ rootId, row, funding }) => {
+        const family =
+          row.category === "paidImage" || row.service === "image-executor"
+            ? "image"
+            : "llm";
+        const targetSet = new Set(row.targetIds);
+        const history = candidates.filter(
+          (previous) =>
+            previous.service === row.service &&
+            previous.operation === row.operation &&
+            previous.category === row.category &&
+            previous.targetIds.some((targetId) => targetSet.has(targetId)) &&
+            previous.correctionRootId === correctionRoot(p, previous, funding),
+        );
+        return {
+          rootId,
+          family,
+          targetIds: row.targetIds,
+          used: Math.max(
+            0,
+            ...row.targetIds.map(
+              (targetId) => correctionActions(history, targetId).size,
+            ),
+          ),
+          limit: correctionLimit(p, family),
+        };
+      });
+    },
     registerWork(
       productionId: string,
       input: Mutation & z.input<typeof workRegistrationV2Schema>,
@@ -1854,14 +2031,9 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Register the work target first: it is not registered.",
             );
+          const cited = await citedRevisions(value.sources, session);
           for (const source of value.sources) {
-            const row = await readImmutable<RevisionV2>(
-              db,
-              "bookletRevisions",
-              actor.uid,
-              source.revisionId,
-              session,
-            );
+            const row = cited.get(source.revisionId);
             if (
               !row ||
               row.productionId !== p._id ||
@@ -2376,7 +2548,12 @@ export function bookletRepositoryV2(
             if (attempted && !remake && done)
               throw bookletConflict(
                 p.currentManifestRevisionId === null && changeRecorded(p)
-                  ? await changeMade(p, attempted.callId, session)
+                  ? await changeMade(
+                      p,
+                      attempted.callId,
+                      row.targetIds,
+                      session,
+                    )
                   : (await onlyPageListLeft(p, session))
                     ? finishBook(attempted.callId)
                     : `Go on with the next step: ${attempted.callId} already made this work and it is accepted. Send it again only with registration.correction {family, findingIds} naming a confirmed finding.`,
@@ -3376,6 +3553,28 @@ export function bookletRepositoryV2(
             );
           let content = value.content;
           let sources = value.sources;
+          // The artifact's versions, newest first and without their content: one read
+          // answers whether this call saved one already and what the next number is.
+          const versions = () =>
+            revisions
+              .find(
+                {
+                  ownerId: actor.uid,
+                  productionId: p._id,
+                  artifactId: value.artifactId,
+                },
+                {
+                  session,
+                  projection: {
+                    ordinal: 1,
+                    "provenance.operationId": 1,
+                    "assets.assetId": 1,
+                  },
+                },
+              )
+              .sort({ ordinal: -1 })
+              .toArray();
+          let saved: Awaited<ReturnType<typeof versions>> | undefined;
           let reused: RevisionV2 | null = null;
           let preservedRevision: RevisionV2 | null = null;
           const image =
@@ -3393,6 +3592,7 @@ export function bookletRepositoryV2(
             );
             await guardEvidence(p, value.provenance.evidenceIds, session);
             const pageAssets = new Map<string, string>();
+            const cited = await citedRevisions(sources, session);
             for (const page of content.pages) {
               const parent = p.subjects.find(
                 (subject) =>
@@ -3404,21 +3604,13 @@ export function bookletRepositoryV2(
               const source = sources.find(
                 (source) => source.artifactId === artifact?.id,
               );
-              const selected =
-                source &&
-                (await revisions.findOne(
-                  {
-                    ownerId: actor.uid,
-                    productionId: p._id,
-                    _id: source.revisionId,
-                    artifactId: source.artifactId,
-                    contentHash: source.contentHash,
-                    kind: "page-image",
-                  },
-                  { session },
-                ));
+              const selected = source && cited.get(source.revisionId);
               if (
-                selected?.content.kind !== "page-image" ||
+                !selected ||
+                selected.productionId !== p._id ||
+                selected.artifactId !== source.artifactId ||
+                selected.contentHash !== source.contentHash ||
+                selected.content.kind !== "page-image" ||
                 selected.content.asset.assetId !== page.assetId
               )
                 throw bookletConflict(
@@ -3820,18 +4012,17 @@ export function bookletRepositoryV2(
                 artifact.kind,
               ),
             });
-            const priorWrite = await revisions.findOne(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                artifactId: artifact.id,
-                "provenance.operationId": observed.callId,
-                ...(content.kind === "reference" ||
-                content.kind === "page-image"
-                  ? { "assets.assetId": content.asset.assetId }
-                  : {}),
-              },
-              { session },
+            const pictureId =
+              content.kind === "reference" || content.kind === "page-image"
+                ? content.asset.assetId
+                : null;
+            saved = await versions();
+            // The first one: a version saved again later keeps the same call.
+            const priorWrite = saved.findLast(
+              (version) =>
+                version.provenance.operationId === observed.callId &&
+                (!pictureId ||
+                  version.assets.some((asset) => asset.assetId === pictureId)),
             );
             if (priorWrite)
               return {
@@ -3971,14 +4162,9 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Remove the duplicate source or asset identity: one is listed twice.",
             );
+          const cited = await citedRevisions(sources, session);
           for (const source of sources) {
-            const row = await readImmutable<RevisionV2>(
-              db,
-              "bookletRevisions",
-              actor.uid,
-              source.revisionId,
-              session,
-            );
+            const row = cited.get(source.revisionId);
             if (
               !row ||
               row.productionId !== p._id ||
@@ -4045,18 +4231,7 @@ export function bookletRepositoryV2(
             throw bookletConflict(
               "Match the content's subject identity to its artifact: it differs.",
             );
-          const prior = await revisions
-            .find(
-              {
-                ownerId: actor.uid,
-                productionId: p._id,
-                artifactId: artifact.id,
-              },
-              { session },
-            )
-            .sort({ ordinal: -1 })
-            .limit(1)
-            .next();
+          const [prior] = saved ?? (await versions());
           const row = revisionV2Schema.parse({
             _id: randomUUID(),
             documentVersion: 2,

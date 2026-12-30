@@ -35,7 +35,10 @@ import { bookletReferencesV2Schema } from "./work-v2";
 import { reconcileBookletWorkV2 } from "./reconcile-v2";
 import { readManagerModel, type ManagerModel } from "./manager-model";
 import { correctionsQuestion } from "../../../project/booklets/turn-contract";
-import { usageReasons } from "../../../project/booklets/page-progress";
+import {
+  pauseCauseOf,
+  usageReasons,
+} from "../../../project/booklets/page-progress";
 import { refreshBookletUsageV2, usageRefreshed } from "./usage-v2";
 import { dbMeter } from "../mongo";
 import { id } from "./documents";
@@ -56,7 +59,9 @@ import {
   consumeSuccess,
   fitCheckpoint,
   guardMain as guardMainR29,
+  guardPaused,
   guardRefused,
+  noProgress,
   guardServices,
   plainlyAnswered,
   withGuardOptions,
@@ -390,12 +395,14 @@ const empty = {
   view: "",
 };
 /** Revision 29's `pause` node outcome. */
-const pauseResult = (reason: string, code: string) =>
+const pauseResult = (reason: string, code: string, cause?: unknown) =>
   JSON.stringify({
     status: "partial",
     reason,
     code: code || "paused",
     message: reason.slice(0, 600),
+    // The cause the Manager named, as data, for the book page's message (#271).
+    ...(pauseCauseOf(cause) ? { cause } : {}),
   });
 function pauseReply(
   reason: string,
@@ -1703,7 +1710,13 @@ export function bookletExchangeToolV2(deps: {
         if (step.action === "pause") {
           state = step.checkpoint.state;
           reply = { next: "pause", reason: step.reason, code: step.code };
-          outcomes.push({ action: name, status: "ok" });
+          // Kept in the outcome, so a repeated exchange answers with the same cause.
+          const cause = name === "pause" ? pauseCauseOf(args.cause) : null;
+          outcomes.push({
+            action: name,
+            status: "ok",
+            ...(cause ? { result: { cause } } : {}),
+          });
           continue;
         }
         if (step.action === "wait") {
@@ -1783,6 +1796,24 @@ export function bookletExchangeToolV2(deps: {
           ...state,
           humanInteraction: { ...state.humanInteraction, acted: true },
         };
+
+      // The guard stops eight steps that saved nothing, but a decision refused before it is
+      // reached (one the app cannot read) never met that stop and was asked again (#271).
+      if (
+        (request.decision || request.unreadable) &&
+        reply.next === decides &&
+        Number(state.idle) > 8
+      ) {
+        const code = "loop_guard";
+        const step = guardPaused(
+          { ...c, checkpoint: state },
+          noProgress(state),
+          code,
+        );
+        state = step.checkpoint.state;
+        refusal = null;
+        reply = { next: "pause", reason: step.reason, code };
+      }
 
       /** Register new work, recall registered work, then dispatch it, as the carried node did. */
       async function service(
@@ -2410,21 +2441,15 @@ export function bookletExchangeToolV2(deps: {
         const cited = image ? sources.map((source) => source.revisionId) : [];
         // Sequential: `bound` is one transaction session, which takes one operation at a time.
         const attempt = (await earlierReviews([revision.contentHash])) + 1;
-        const referenceRevisions = cited.length
-          ? await bound
-              .collection<{ _id: string; assets: { assetId: string }[] }>(
-                "bookletRevisions",
-              )
-              .find(
-                {
-                  _id: { $in: cited },
-                  ownerId: actor.uid,
-                  kind: "reference",
-                },
-                { projection: { assets: 1 } },
-              )
-              .toArray()
-          : [];
+        // The save just before read these versions: they are not read again.
+        const referenceRevisions = (
+          await readImmutables<RevisionV2>(
+            bound,
+            "bookletRevisions",
+            actor.uid,
+            cited,
+          )
+        ).filter((row) => row.kind === "reference");
         const own = revision.assets.map((asset) => asset.assetId);
         const beside = cited
           .flatMap(
@@ -3230,7 +3255,14 @@ export function bookletExchangeToolV2(deps: {
       ? production.checkpoint
       : {};
     if (reply.next === "pause")
-      reply.result ||= pauseResult(reply.reason, reply.code);
+      reply.result ||= pauseResult(
+        reply.reason,
+        reply.code,
+        (
+          stored.outcomes.find((o) => o.action === "pause")?.result as
+            Obj | undefined
+        )?.cause,
+      );
     else if (reply.next === "finish")
       reply.result = JSON.stringify({
         status: "complete",
@@ -3978,13 +4010,27 @@ function fillStore(
       return found;
     },
     // Newest review first. A correction review's sources hold its baseline too: what it
-    // reviewed is the source with its target hash.
+    // reviewed is the source with its target hash. Subject-scoped reviews (including
+    // whole_book) name the parent subject id in coverage.targetIds (guards.ts:68-80).
     reviewed: async (ids) =>
       (await assessmentsWith(ids)).flatMap((row) => {
-        const targets = row.assessment.sources.filter((source) =>
-          (row.assessment.coverage?.targetIds ?? []).includes(
-            source.artifactId,
-          ),
+        const covered = row.assessment.coverage?.targetIds ?? [];
+        const subjects = Array.isArray(production.subjects)
+          ? (production.subjects as {
+              id: string;
+              artifacts?: { id: string }[];
+            }[])
+          : [];
+        const targets = row.assessment.sources.filter(
+          (source) =>
+            covered.includes(source.artifactId) ||
+            subjects.some(
+              (subject) =>
+                covered.includes(subject.id) &&
+                (subject.artifacts ?? []).some(
+                  (artifact) => artifact.id === source.artifactId,
+                ),
+            ),
         );
         const exact = targets.filter(
           (source) => source.contentHash === row.assessment.targetHash,

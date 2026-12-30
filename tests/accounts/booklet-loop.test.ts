@@ -3021,6 +3021,16 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             commands.length + " commands: " + commands.join(", "),
           );
           // 4. The five pictures: prepare, then the app generates, retains, saves and reviews each.
+          const versionReads = { pictures: 0, end: 0 };
+          let part: keyof typeof versionReads = "pictures";
+          const reading = (event: CommandStartedEvent) => {
+            if (
+              event.command.find === "bookletRevisions" &&
+              event.command.autocommit === false
+            )
+              versionReads[part]++;
+          };
+          client.on("commandStarted", reading);
           noRefusals(
             await journey({
               decisions: [
@@ -3039,6 +3049,7 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
             }),
           );
           // 5. The manifest by pages only, the whole-book review in windows of four, the end.
+          part = "end";
           noRefusals(
             await journey({
               decisions: [
@@ -3071,6 +3082,13 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
                 ],
               ],
             }),
+          );
+          client.off("commandStarted", reading);
+          t.diagnostic("version reads: " + JSON.stringify(versionReads));
+          // The versions a save cites are read together and once (issue 271).
+          assert.ok(
+            versionReads.pictures <= 26 && versionReads.end <= 10,
+            "version reads: " + JSON.stringify(versionReads),
           );
           const done = await production();
           t.diagnostic(

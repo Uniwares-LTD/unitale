@@ -28,8 +28,8 @@
     {
       "service": "manager",
       "path": "manager/workflow.yaml",
-      "sha256": "c2034f924502fe310e529edf0eace3642c1ad2ea820d38fab5c1a83f18138817",
-      "bytes": 89803,
+      "sha256": "e5ba141bb8dce2f9c7f9ec033d3e6823b7a6058cbc1a1fe0fce45320875d739d",
+      "bytes": 91838,
       "publicationId": null,
       "workflowToolId": null
     },
@@ -68,8 +68,8 @@
     {
       "service": "image-executor",
       "path": "image-executor/workflow.yaml",
-      "sha256": "265b5bbef35af49bab4fa1b5506671b5a6d383681e13684a4c149f16f798b200",
-      "bytes": 29165,
+      "sha256": "727f7071cc91bd8457e76638f216f1d1b0aefb9c2d771b94f69d43acded6d92c",
+      "bytes": 29387,
       "publicationId": null,
       "workflowToolId": null
     },

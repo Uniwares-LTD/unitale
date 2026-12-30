@@ -21,14 +21,21 @@ async (page) => {
       starting: "Starting again…",
       charge: "We could not confirm the charge for this step.",
       guard: {
-        "step-refused":
-          "This step could not be completed as planned, so we paused it. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
-        "no-progress":
-          "This step stopped because it was not making progress. Your work so far is saved. Nothing new was charged. Press Continue to try again.",
-        "picture-not-kept":
+        "step-refused": [
+          "This step is paused because what our system prepared did not pass our own checks.",
+          "This is on our side, not about your credits or your connection. Your work so far is saved. Nothing new was charged. Press Continue to try this step again. If it stops again, contact us.",
+        ],
+        "no-progress": [
+          "This step stopped because our system kept working without getting any further.",
+          "This is on our side, not about your credits or your connection. Your work so far is saved. Nothing new was charged. Press Continue to try this step again. If it stops again, contact us.",
+        ],
+        "picture-not-kept": [
           "The picture for this step could not be kept. Your work so far is saved. Press Continue to make it again.",
-        "keeps-stopping":
-          "This step has stopped the same way more than once. Your work so far is saved. Nothing new was charged. You can press Continue again later, or contact us.",
+        ],
+        "keeps-stopping": [
+          "This step has stopped the same way more than once, so trying again now may not help.",
+          "This is on our side, not about your credits or your connection. Your work so far is saved. Nothing new was charged. Wait a while before you press Continue, or contact us.",
+        ],
       },
     },
     ar: {
@@ -42,14 +49,21 @@ async (page) => {
       starting: "جارٍ البدء من جديد…",
       charge: "تعذّر تأكيد الرسوم لهذه الخطوة.",
       guard: {
-        "step-refused":
-          "تعذّر إكمال هذه الخطوة كما هو مخطط لها، فأوقفناها مؤقتًا. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» للمحاولة مرة أخرى.",
-        "no-progress":
-          "توقفت هذه الخطوة لأنها لم تكن تحرز أي تقدم. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» للمحاولة مرة أخرى.",
-        "picture-not-kept":
+        "step-refused": [
+          "أوقفنا هذه الخطوة مؤقتًا لأن ما أعدّه نظامنا لم يجتز فحوصاتنا.",
+          "السبب من جانبنا، ولا علاقة له برصيدك أو باتصالك. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» لإعادة محاولة هذه الخطوة. إذا توقف مرة أخرى، فتواصل معنا.",
+        ],
+        "no-progress": [
+          "توقفت هذه الخطوة لأن نظامنا ظل يعمل دون أن يحرز أي تقدم.",
+          "السبب من جانبنا، ولا علاقة له برصيدك أو باتصالك. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. اضغط «متابعة» لإعادة محاولة هذه الخطوة. إذا توقف مرة أخرى، فتواصل معنا.",
+        ],
+        "picture-not-kept": [
           "تعذّر حفظ الصورة الخاصة بهذه الخطوة. عملك حتى الآن محفوظ. اضغط «متابعة» لإنشائها مرة أخرى.",
-        "keeps-stopping":
-          "توقفت هذه الخطوة بالطريقة نفسها أكثر من مرة. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. يمكنك الضغط على «متابعة» لاحقًا، أو التواصل معنا.",
+        ],
+        "keeps-stopping": [
+          "توقفت هذه الخطوة بالطريقة نفسها أكثر من مرة، لذا قد لا تفيد المحاولة مرة أخرى الآن.",
+          "السبب من جانبنا، ولا علاقة له برصيدك أو باتصالك. عملك حتى الآن محفوظ. لم تُحصَّل أي رسوم جديدة. انتظر بعض الوقت قبل الضغط على «متابعة»، أو تواصل معنا.",
+        ],
       },
     },
   };
@@ -96,7 +110,11 @@ async (page) => {
     const idea = page.getByRole("textbox", { name: c.idea });
     await idea.fill("A lantern leads its friends home.");
     await idea.press("Enter");
-    await page.getByRole("button", { name: c.start, exact: true }).click();
+    const start = page.getByRole("button", { name: c.start, exact: true });
+    await start.waitFor();
+    // A press right after the card appears is ignored as a double press.
+    await page.waitForTimeout(900);
+    await start.click();
     await page.waitForURL(/\/books\/[a-f0-9]{64}$/);
     const conversation = page.url();
 
@@ -211,7 +229,7 @@ async (page) => {
     await page.setViewportSize({ width: 390, height: 844 });
     // The app guard's stops (P3, #64): each names its kind of stop in plain words,
     // shows no Manager reason, and offers Continue.
-    for (const [pause, text] of Object.entries(c.guard)) {
+    for (const [pause, [text, advice]] of Object.entries(c.guard)) {
       patch = () => ({
         working: false,
         activity: null,
@@ -227,6 +245,10 @@ async (page) => {
       await main.getByText(text, { exact: true }).first().waitFor({
         timeout: 30000,
       });
+      if (advice)
+        require(await main
+          .getByText(advice, { exact: true })
+          .count(), `${locale}: no advice under ${pause}`);
       require((await main.getByText(reason, { exact: true }).count()) ===
         0, `${locale}: a Manager reason shown under ${pause}`);
       require((await page

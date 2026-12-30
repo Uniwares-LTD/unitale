@@ -3481,7 +3481,7 @@ test("the Manager offers only actions it can perform, by reference, and refreshe
   );
 });
 
-test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
+test("package 0.6.0's loop (0.5.0's, plus the resend of a lost answer): one exchange per iteration, a branch per next, and a store that carries only app-authored values", () => {
   const graph = apps.manager.workflow.graph;
   const node = (id: string) => graph.nodes.find((n: any) => n.id === id)?.data;
   const to = (source: string, handle = "source") =>
@@ -3502,6 +3502,7 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
   assert.deepEqual(
     loop.loop_variables.map((v: any) => [v.label, v.var_type, v.value]),
     [
+      ["resent", "number", 0],
       ["done", "boolean", false],
       // What a Run that ran out of steps returns: the step_budget outcome, as the app words it.
       ["view", "string", stepBudget.result],
@@ -3561,7 +3562,22 @@ test("package 0.6.0's loop (unchanged since 0.5.0): one exchange per iteration, 
     node("route").cases.map((c: any) =>
       c.conditions.map((x: any) => [x.variable_selector.join("."), x.value]),
     ),
-    nexts.map((next) => [["exchange.next", next]]),
+    [
+      // The app's error answer has this text and no `next`, which `route` cannot read (#251).
+      [
+        ["exchange.text", "Tool execution"],
+        ["actions.resent", "10"],
+      ],
+      [["exchange.text", "Tool execution"]],
+      ...nexts.map((next) => [["exchange.next", next]]),
+    ],
+  );
+  assert.deepEqual(to("route", "resend"), ["resend"]);
+  assert.deepEqual(to("route", "lost"), ["uncertain"]);
+  // The next turn sends the same step: only the count changes.
+  assert.deepEqual(
+    node("resend").items.map((x: any) => x.variable_selector),
+    [["actions", "resent"]],
   );
   const branch = (next: string) =>
     to(
@@ -3985,6 +4001,10 @@ test("package 0.6.0's prompt: one template per action, the fixed tables, the con
     /Used-up corrections are the creator's choice, not a pause/,
   );
   assert.match(prompt, /unsafe for a child never offer "keep"/);
+  assert.match(
+    prompt,
+    /Never say a refused or unconfirmed change was applied\./,
+  );
   assert.doesNotMatch(prompt, /exhausted corrections/);
   assert.ok(prompt.length <= 23100, prompt.length + " characters");
 });

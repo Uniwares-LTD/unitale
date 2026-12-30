@@ -307,8 +307,10 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
       : {}),
     ...extra,
   });
+  const lost = "Tool execution timeout. Request ID: r";
   const runs: {
     replies: any[];
+    resends?: number;
     human?: ("continue" | "timeout")[];
     fail?: string[];
     outcome?: string;
@@ -384,6 +386,18 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
       booklet: "unknown",
       code: "uncertain",
     },
+    // An answer lost to the tool time limit: the same step is sent again, ten times at most.
+    {
+      replies: [reply("decide"), lost, lost, reply("pause")],
+      resends: 2,
+    },
+    {
+      replies: Array(11).fill(lost),
+      resends: 10,
+      outcome: "partial",
+      booklet: "unknown",
+      code: "uncertain",
+    },
     {
       replies: [reply("something-new")],
       outcome: "partial",
@@ -404,7 +418,8 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
         if (script.fail?.includes(n.id)) throw new Error("failed");
         if (n.toolName !== "booklet_exchange_v2") return { structured: {} };
         sent.push(n.params);
-        return { structured: script.replies.shift() };
+        const next = script.replies.shift();
+        return typeof next === "string" ? { text: next } : { structured: next };
       },
       async llm(n) {
         if (script.fail?.includes(n.id)) throw new Error("failed");
@@ -435,6 +450,14 @@ test("package 0.6.0 (the loop of 0.5.0): a stub exchange walks every edge of the
       [sent[0].request, sent[0].decision, sent[0].executionReady],
       ["{}", "", "true"],
     );
+    if (script.resends) {
+      const steps = sent.slice(-script.resends - 1);
+      for (const step of steps) assert.deepEqual(step, steps[0]);
+      assert.equal(
+        sim.trace.filter((t) => t.node === "resend").length,
+        script.resends,
+      );
+    }
     let last: string | undefined;
     for (const t of sim.trace) {
       if (last) walked.add(last + ">" + t.node);

@@ -77,6 +77,7 @@ import {
 import { TestBadge } from "../test-badge";
 import { BookDetails } from "./book-details";
 import { BookChangeDock } from "./change-dock";
+import { CreditBalance } from "./credit-balance";
 import { QuestionChangeQuote, useQuestionChange } from "./question-change";
 import { useRoundTiming } from "./round-timing";
 import {
@@ -93,6 +94,7 @@ import {
   continuable,
   useDoneText,
   useLongWait,
+  usePauseHelp,
   usePauseText,
   useStepText,
 } from "./page-messages";
@@ -278,6 +280,11 @@ export function BookConversation({
   // The step's drafted line (S9), else the stage's text.
   const stepText = useStepText();
   const pauseText = usePauseText();
+  const pauseHelp = usePauseHelp();
+  // What to do about the pause, under its cause or the Manager's own sentence (#251).
+  const pauseNext = data.pauseReason
+    ? t("m241ec0ed82b1")
+    : pauseHelp(data.pause ?? "general");
   const doneText = useDoneText();
   const waitText =
     restarting !== null
@@ -1058,6 +1065,9 @@ export function BookConversation({
                   {data.pauseReason}
                 </p>
               )}
+              {!expired && data.state === "in-progress" && pauseNext && (
+                <p className="text-pretty">{pauseNext}</p>
+              )}
               {!expired &&
                 data.state === "in-progress" &&
                 continuable.includes(data.pause ?? "general") && (
@@ -1216,6 +1226,7 @@ export function BookConversation({
             setReviewDrafts={setReviewDrafts}
             onSend={sendReply}
             change={open ? data.change : null}
+            storyLocked={data.locked.includes("story")}
             onChangeStarted={(reply) => {
               if (open) setShown({ requestId: open.requestId, reply });
               clearSubmittedDraft(reply);
@@ -1228,6 +1239,9 @@ export function BookConversation({
             refocusRef={refocusReply}
           />
         )}
+        <div className="mt-2">
+          <CreditBalance chargeKey={data.runId} />
+        </div>
       </div>
     </div>
   );
@@ -1294,6 +1308,7 @@ function ReplyDock({
   setReviewDrafts,
   onSend,
   change,
+  storyLocked,
   onChangeStarted,
   late,
   onSendLate,
@@ -1313,6 +1328,7 @@ function ReplyDock({
   onSend: (turn: Turn, reply: BookletReply) => Promise<null | SendProblem>;
   // R06: what a change typed at this question would revise, priced before it is sent.
   change: BookletConversation["change"];
+  storyLocked: boolean;
   onChangeStarted: (reply: BookletReply) => void;
   // The expired last question: Send continues the book with the typed text.
   late: Turn | null;
@@ -1329,7 +1345,37 @@ function ReplyDock({
   );
   const [attempt, setAttempt] = useState<BookletReply | null>(null);
   const [focused, setFocused] = useState(false);
-  const changing = useQuestionChange(productionId, change, onChangeStarted);
+  const changing = useQuestionChange(
+    productionId,
+    change,
+    onChangeStarted,
+    storyLocked,
+  );
+  // The typed words wait while their change is asked about, refused or priced.
+  const held = changing.asking || changing.refused || !!changing.quote;
+  // Each answer takes its button away, so the keyboard goes to what replaced it, or back
+  // to the text after Cancel.
+  const panel = changing.asking
+    ? "asking"
+    : changing.refused
+      ? "refused"
+      : changing.quote
+        ? "price"
+        : null;
+  const shown = useRef<typeof panel>(null);
+  const pricing = !panel && !!changing.asked;
+  useEffect(() => {
+    if (pricing || shown.current === panel) return;
+    shown.current = panel;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const control = panel
+      ? field.current
+          ?.closest("[data-slot=conversation-dock]")
+          ?.querySelector<HTMLElement>("[role=status] :is(button, input)")
+      : field.current;
+    control?.focus();
+  }, [panel, pricing]);
   // Questions asked together show one after another; the answers stay here,
   // with Back, until the last one is sent as one reply. Leaving sends nothing,
   // so it asks first while any answer is unsent (#64, question f); the typed
@@ -1687,9 +1733,9 @@ function ReplyDock({
           value={draftText}
           onChange={updateDraft}
           onSend={sendTyped}
-          canSend={canSend && !changing.quote && !soldOut && !changing.quoting}
+          canSend={canSend && !held && !soldOut && !changing.quoting}
           pending={sending || changing.quoting}
-          readOnly={unconfirmed || !!changing.quote || soldOut}
+          readOnly={unconfirmed || held || soldOut}
           // Typing a change is its own mode: the field takes the emphasis.
           className={editing ? "border-2 border-primary" : undefined}
           disabled={!typingAllowed}

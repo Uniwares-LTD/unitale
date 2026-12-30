@@ -283,13 +283,17 @@ export async function registerBookletWorkV2(
     );
   for (const item of request.items) {
     const selected = item.targetIds ?? (item.targetId ? [item.targetId] : []);
-    if (
-      request.intent === "revise" &&
-      (!selected.length || !item.baseline || !item.feedback)
-    )
-      throw bookletConflict(
-        "Give the revision its selected target, baseline and feedback: one is missing.",
-      );
+    if (request.intent === "revise") {
+      const missing = [
+        !selected.length ? "target" : null,
+        !item.baseline ? "baseline" : null,
+        !item.feedback ? "feedback" : null,
+      ].filter(Boolean);
+      if (missing.length)
+        throw bookletConflict(
+          `Give the revision its selected target, baseline and feedback: missing ${missing.join(", ")}.`,
+        );
+    }
   }
   for (const source of request.sources)
     if (fingerprint(source.content) !== source.contentHash)
