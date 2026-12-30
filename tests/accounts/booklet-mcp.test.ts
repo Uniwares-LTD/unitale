@@ -10080,9 +10080,14 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
               ).isError,
               true,
             );
+            // Recorded as failed (a call the provider refused, #251), the same work no
+            // longer holds the book: the completion below succeeds with it in place.
             await db
               .collection("bookletWork")
-              .deleteOne({ _id: uncertain._id }); // Only this synthetic uncertainty fixture.
+              .updateOne(
+                { _id: uncertain._id },
+                { $set: { status: "failed", retryable: false } },
+              );
             assert.equal(
               (await db
                 .collection("bookletProductions")

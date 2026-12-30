@@ -22,9 +22,10 @@
 //       saves the replay app's draft for each prompt, then replays and scores
 //
 // selection: --ids id,id  or  --limit N  (default: every context);
-//            --cases corpus|audience|rules|all  (default corpus: the recorded contexts;
+//            --cases corpus|audience|rules|corrections|all  (default corpus: the recorded contexts;
 //            audience: the cases for a brief that says "Not stated"; rules: unaccepted story
-//            work, cut excerpts and a button answer (#271); all: every set)
+//            work, cut excerpts and a button answer (#271); corrections: used-up
+//            corrections and the creator's answers to them (#251, #271); all: every set)
 // prompt:    --prompt 0.4.0|0.5.0|0.6.0|both  (default 0.6.0). 0.4.0 and 0.5.0 are the frozen
 //            packages at tests/booklet-compat/fixtures/manager-<version>.yaml; 0.6.0 is the package
 //            YAML. With both (0.5.0 and 0.6.0), each prompt replays every selected context, and the
@@ -45,6 +46,7 @@ import { median } from "./decide-scoring.mjs";
 import {
   audienceCases,
   contextRuleCases,
+  correctionCases,
   judge,
   viewOf,
 } from "./decide-requests.ts";
@@ -85,13 +87,14 @@ async function models() {
 const tokens = (text) => Math.ceil(text.length / 4);
 const selectedContexts = () => {
   const cases = value("--cases") ?? "corpus";
-  if (!["corpus", "audience", "rules", "all"].includes(cases))
-    throw new Error("--cases is corpus, audience, rules or all");
+  if (!["corpus", "audience", "rules", "corrections", "all"].includes(cases))
+    throw new Error("--cases is corpus, audience, rules, corrections or all");
   const corpus = JSON.parse(readFileSync(CORPUS, "utf8")).contexts;
   const all = [
     ...(["corpus", "all"].includes(cases) ? corpus : []),
     ...(["audience", "all"].includes(cases) ? audienceCases(corpus) : []),
     ...(["rules", "all"].includes(cases) ? contextRuleCases(corpus) : []),
+    ...(["corrections", "all"].includes(cases) ? correctionCases(corpus) : []),
   ];
   const ids = value("--ids")?.split(",");
   const limit = Number(value("--limit") ?? all.length);
@@ -428,9 +431,12 @@ async function rescore(file) {
   const validTurn = (turn) => bookletTurnSchema.safeParse(turn).success;
   const corpus = JSON.parse(readFileSync(CORPUS, "utf8")).contexts;
   const labels = Object.fromEntries(
-    [...corpus, ...audienceCases(corpus), ...contextRuleCases(corpus)].map(
-      (c) => [c.id, c],
-    ),
+    [
+      ...corpus,
+      ...audienceCases(corpus),
+      ...contextRuleCases(corpus),
+      ...correctionCases(corpus),
+    ].map((c) => [c.id, c]),
   );
   const saved = JSON.parse(readFileSync(file, "utf8"));
   const scored = [];

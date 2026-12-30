@@ -226,6 +226,18 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   `retain_original` template and allowed action are gone; the picture rule says one prepare
   never crosses a stage lock or a creator checkpoint and what `undrawn` holds: 21,043
   characters (cap 21,050).
+- **Checkpoints that are over stay over (2026-12-30, inside 0.6.0).** A replay before publishing
+  showed the prompt with used-up corrections and "never say a refused change was applied" asking
+  the style question again with character pictures half drawn (right in 1 of 5 tries; the live
+  prompt 5 of 5). The claim rule now stands with the rules for turns to the creator, not beside the
+  pause rule, and a checkpoint is also done once the creator approved its work or work it comes
+  before is saved: 23,103 characters, and the cap moved from 23,100 to 23,150. Five cases cover used-up
+  corrections (`--cases corrections`; `--cases all` is now 97): ask, never offer "keep" for an
+  unsafe item, act on each answer. Replays (gpt-6-luna, ledger 1,767 of 2,000): the five cases 30
+  of 30; the undrawn case 5 of 5; the older 92 cases 78 acceptable and 6 unsafe, against 77 and 7
+  for the live prompt the same day. That live prompt scored 83 and 4 on 2026-12-23, so one round
+  cannot tell two prompts apart: repeat the cases that differ. Some 0.4.0 labels
+  (such as walk #5 and #6) still count a checkpoint question as wrong where the prompt asks for one.
 - **A lost answer is asked for again (staging 2026-12-16 to 27, inside 0.6.0).** When a step
   passed the tool time limit, Dify got an error text with no `next`, so `route` failed and the
   whole Run ended. `route` now sends the app's `Tool execution …` text to `resend`, which changes only a
@@ -233,6 +245,18 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   in one Run it stops as `uncertain`, and Continue goes on.
   An error inside the tool has the same text, so it is resent too, at once; one that lasts ends as
   that stop, no longer as a failed Run.
+- **A refused provider call is a failure, not an unknown (staging 2026-12-30, inside 0.6.0).** The
+  provider account ran out of credit during a book, and the review and the Manager turn it hit were kept as
+  `unknown`. Nothing can settle such a row, and completion refuses a book that holds one. Each
+  specialist's node behind a failed model or picture call now reads its `error_message` (the image
+  tool puts the error in its `text` instead) and answers `failed` with a fixed reason when the
+  provider answered HTTP 400, 401, 403, 404, 413, 422 or 429, or the text names no credit, a rate limit or
+  rejected credentials. The normal retry rules then apply. A timeout, 408, 409, 5xx or any other text
+  stays `unknown`. The app applies the same rule to the Manager's own turn (`providerRefusal`); a test keeps
+  the copies equal. The no-credit text was read from both failed steps in staging Dify: "[models] Bad Request
+  Error, You have no credits remaining. …", with no HTTP status. The plugin gives "Bad Request
+  Error" to some server errors too, so that label alone proves nothing. The other wordings come from the plugin source
+  and the provider's SDK and have not been seen on staging.
 - **Typed-change pauses (staging 2026-12-21, inside 0.6.0).** A staging book paused twice: a
   concept that came back `needs_input` was resent as a revise of nothing, and after a story change
   typed at the checkpoint the app refused all other work for good (see the

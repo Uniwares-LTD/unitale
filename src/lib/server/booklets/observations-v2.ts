@@ -3,6 +3,7 @@ import { BSON, type ClientSession, type Db } from "mongodb";
 import { z } from "zod";
 import type { AiJob } from "../ai/jobs";
 import type { ProviderNodeObservation } from "../ai/types";
+import { providerRefusal } from "../ai/provider-errors";
 import { fingerprint } from "../foundation/canonical";
 import { redactEvidence, retainEvidence } from "../execution/measurements";
 import { bootstrapSettings } from "../settings";
@@ -150,21 +151,21 @@ export async function observeBookletNodeV2(
       node.id,
       node.retryIndex ?? 0,
     ]);
+    // A refused call made nothing: a known failure, so it never holds the book (#251).
+    const refusal =
+      node.status === "succeeded" ? null : providerRefusal(node.error);
     const records = db.collection<WorkV2>("bookletWork");
     const existing = await records.findOne(
       { ownerId: job.uid, productionId: target.id, callId },
       { session },
     );
-    if (
-      existing &&
-      (node.status !== "succeeded" ||
-        !(
-          existing.status === "unknown" ||
-          (existing.status === "succeeded" &&
+    const settles =
+      node.status === "succeeded"
+        ? existing?.status === "unknown" ||
+          (existing?.status === "succeeded" &&
             existing.resultPayload === undefined)
-        ))
-    )
-      return true;
+        : existing?.status === "unknown" && refusal !== null;
+    if (existing && !settles) return true;
     let evidenceId = fingerprint([
       job._id,
       callId,
@@ -206,7 +207,13 @@ export async function observeBookletNodeV2(
       correctionRootId: fingerprint([target.id, "manager-reason", job._id]),
       retryOrdinal: 0,
       retryable: false,
-      status: node.status === "succeeded" ? "succeeded" : "unknown",
+      status:
+        node.status === "succeeded"
+          ? "succeeded"
+          : refusal
+            ? "failed"
+            : "unknown",
+      ...(refusal ? { failureReason: refusal } : {}),
       resultObservation: identity,
       ...(outputsRetained ? { resultPayload: node.outputs } : {}),
       evidenceIds: [...new Set([...(existing?.evidenceIds ?? []), evidenceId])],
@@ -224,6 +231,7 @@ export async function observeBookletNodeV2(
       "native-trace",
       node.status,
       outputsRetained,
+      ...(refusal ? ["refused"] : []),
     ]);
     row.evidenceIds = [
       ...new Set([...(existing?.evidenceIds ?? []), evidenceId]),

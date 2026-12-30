@@ -44,3 +44,33 @@ export function workflowFailure(error: unknown): string {
     return "A workflow step timed out in Dify. Check its dependencies before starting another attempt.";
   return "The workflow failed in Dify. Check the execution details in Dify for more information.";
 }
+
+/** Provider wording that proves a refusal when no HTTP status is in the text. */
+const refusalWords = [
+  // Read from staging Dify on 2026-12-30: "[models] Bad Request Error, You have no credits ...".
+  ["You have no credits remaining", "no credit"],
+  ["You exceeded your current quota", "no credit"],
+  ["] Rate Limit Error,", "rate limit"],
+  ["Incorrect model credentials provided", "credentials"],
+] as const;
+
+/**
+ * A model provider's own answer that it refused the call, so nothing was made and no
+ * result can arrive later: no credit, rate limit, credentials or a rejected request.
+ * A timeout, 408, 409 or 5xx proves nothing and gives null; so does Dify's "Bad Request
+ * Error" alone, which also covers some server errors. Returns fixed text with the cause and
+ * the provider's short code only. The specialists' `refusal` in the workflow package
+ * applies the same rule.
+ */
+export function providerRefusal(error: unknown): string | null {
+  const text = typeof error === "string" ? error : "";
+  const status = /\bError code: (400|401|403|404|413|422|429)\b/.exec(text);
+  const detail = status
+    ? "HTTP " + status[1]
+    : refusalWords.find(([phrase]) => text.includes(phrase))?.[1];
+  if (!detail) return null;
+  const code = /['"]code['"]: ['"]([a-z0-9_]{1,60})['"]/.exec(text);
+  return `The AI provider refused this request and made nothing (${detail}${
+    code ? ", " + code[1] : ""
+  }).`;
+}
