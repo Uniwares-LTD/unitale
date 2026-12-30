@@ -70,7 +70,7 @@ Preserve dirty/non-main/ahead/diverged checkouts. Never reset/stash/switch to fo
 Wrong-origin directories are rejected, not repaired. With no baseline, run setup/repair
 and continue unrelated work under local guidance; pause only Handbook-dependent decisions.
 Ancient helpers without refresh/diagnose exports need explicit bootstrap reconciliation.
-After an interrupted lock, inspect its PID and remove it only after confirming no active refresh.
+A lock left by an interrupted refresh is replaced after ten minutes; never remove a running one.
 
 ## Clients and lightweight acceptance
 

@@ -5,6 +5,7 @@ import { continuable } from "../src/project/booklets/conversation/page-messages"
 import {
   forwardStage,
   jobStatuses,
+  pauseCauses,
   pauseCodes,
   pauseMessageFor,
   pauseMessages,
@@ -66,8 +67,42 @@ test("every finish value, status, usage reason and pause code maps to a message"
   );
   assert.equal(
     pauseMessageFor({ status: "failed", failure: "timeout" }),
-    "provider-error",
+    "service-busy",
   );
+  // #251: only a failure that passes by itself says to wait; the rest say the cause is unknown.
+  for (const failure of ["rate-limit", "timeout"])
+    assert.equal(
+      pauseMessageFor({ status: "failed", failure }),
+      "service-busy",
+      failure,
+    );
+  for (const failure of [
+    null,
+    "authentication",
+    "invalid-output",
+    "unavailable",
+    "transport",
+  ])
+    assert.equal(
+      pauseMessageFor({ status: "failed", failure }),
+      "provider-error",
+      String(failure),
+    );
+  // #271 (2026-12-23): the cause a Manager's own pause names picks the message.
+  for (const [cause, message] of Object.entries(pauseCauses)) {
+    assert.equal(pauseMessageFor({ code: "paused", cause }), message);
+    assert.equal(
+      pauseMessageFor({ code: "paused", cause, textSpent: true }),
+      "book-limit",
+    );
+    // Only the Manager's own pause carries one.
+    assert.equal(
+      pauseMessageFor({ code: "app_refused", cause }),
+      "step-refused",
+    );
+  }
+  for (const cause of ["toString", "other", 3, null])
+    assert.equal(pauseMessageFor({ code: "paused", cause }), "general");
   assert.equal(
     pauseMessageFor({ failure: "settlement-failed" }),
     "charge-failed",
@@ -113,7 +148,7 @@ test("every finish value, status, usage reason and pause code maps to a message"
   // A turn-budget stop is recorded failed but reads as a pause to continue.
   assert.equal(
     pauseMessageFor({ status: "failed", code: "step_budget" }),
-    "general",
+    "run-length",
   );
   // So does the Manager's own pause; the page shows its reason under the message.
   assert.equal(
@@ -493,7 +528,6 @@ test("every pause code, usage reason and stop reason maps to its message and con
     "image_request",
     "app_error",
     "human_response",
-    "step_budget",
     "uncertain",
   ];
   const keys = [
@@ -519,6 +553,7 @@ test("every pause code, usage reason and stop reason maps to its message and con
     invalid_request: { message: "step-refused", continues: true },
     retention_failed: { message: "picture-not-kept", continues: true },
     child_failed: { message: "provider-error", continues: true },
+    step_budget: { message: "run-length", continues: true },
     stopped_step_retries_on_hold: {
       message: "retries-on-hold",
       continues: true,
@@ -768,6 +803,6 @@ test("a pause the Manager chose after the book used all its text calls is the bo
   );
   assert.equal(
     pauseMessageFor({ code: "step_budget", textSpent: true }),
-    "general",
+    "run-length",
   );
 });

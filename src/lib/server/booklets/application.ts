@@ -17,6 +17,7 @@ import {
   type BookletPackage,
 } from "../../../project/booklets/contracts";
 import {
+  bookletLockStages,
   bookletProductionCommandSchema,
   bookletQuoteCommandSchema,
   bookletStartCommandSchema,
@@ -31,6 +32,7 @@ import {
   type BookletChangeLocks,
   type BookletHistory,
   type BookletConversation,
+  type BookletBalance,
   type BookletEntry,
   type BookletReplyResult,
   type BookletFinishResult,
@@ -775,27 +777,23 @@ export function bookletApplication(
   }
 
   /**
-   * The current names of the characters and places whose picture is finished, by subject:
-   * a rename changes the description, never the subject's label (#251).
+   * The current names of the characters and places, by subject: a rename changes the
+   * description, never the subject's label (#251).
    */
-  async function drawnNames(p: Awaited<ReturnType<typeof repo.getProduction>>) {
+  async function currentNames(
+    p: Awaited<ReturnType<typeof repo.getProduction>>,
+  ) {
     const subjectOf = new Map(
-      p.subjects
-        .filter((s) =>
-          s.artifacts.some(
-            (a) => a.kind === "reference" && a.acceptedRevisionId,
-          ),
-        )
-        .flatMap((s) =>
-          s.artifacts.flatMap((a) =>
-            a.kind === "description" && a.acceptedRevisionId
-              ? [[a.acceptedRevisionId, s.id] as const]
-              : [],
-          ),
+      p.subjects.flatMap((s) =>
+        s.artifacts.flatMap((a) =>
+          a.kind === "description" && a.acceptedRevisionId
+            ? [[a.acceptedRevisionId, s.id] as const]
+            : [],
         ),
+      ),
     );
     const names = new Map<string, string>();
-    if (p.lifecycleState !== "in-progress" || !subjectOf.size) return names;
+    if (!subjectOf.size) return names;
     const rows = await db
       .collection<{ _id: string; content?: { name?: unknown } }>(
         "bookletRevisions",
@@ -968,6 +966,7 @@ export function bookletApplication(
   async function availableActions(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     locks: BookletChangeLocks,
+    names: Map<string, string>,
   ): Promise<BookletView["actions"]> {
     const latest = await latestRun(p._id);
     const terminal =
@@ -1013,7 +1012,11 @@ export function bookletApplication(
           .filter((s) =>
             (kinds[category] as readonly string[]).includes(s.kind),
           )
-          .map((s) => ({ id: s.id, label: s.label, pageRole: s.pageRole }));
+          .map((s) => ({
+            id: s.id,
+            label: names.get(s.id) ?? s.label,
+            pageRole: s.pageRole,
+          }));
         if (allowance.unit === "subject" && !subjects.length) continue;
         revisions.push({
           category,
@@ -1040,6 +1043,7 @@ export function bookletApplication(
   async function changeScope(
     p: Awaited<ReturnType<typeof repo.getProduction>>,
     last: BookletConversation["turns"][number] | undefined,
+    names: Map<string, string>,
   ): Promise<BookletConversation["change"]> {
     // Before the book is assembled: afterwards a page changes through the page edit.
     if (
@@ -1079,7 +1083,10 @@ export function bookletApplication(
           ? p.subjects
               .filter((s) => s.kind === "style-sample")
               .map((s) => ({ id: s.id, label: s.label }))
-          : found.map((f) => ({ id: f.id, label: f.label }));
+          : found.map((f) => ({
+              id: f.id,
+              label: names.get(f.id) ?? f.label,
+            }));
     if (category !== "story" && !subjects.length) return null;
     // A change nobody can make or buy is said at once, not offered and then refused (#251).
     // One left-out character or place still leaves the others; the rest go together.
@@ -1891,6 +1898,17 @@ export function bookletApplication(
       };
     },
 
+    /** The owner's available credits alone (#251). The page asks once per visit and
+     * per new Run, never from the conversation's polling: credits are spent only
+     * when a book, a change or a new version starts, and each starts a Run. */
+    async balance(): Promise<BookletBalance> {
+      requireModule("booklets");
+      return {
+        availableCredits: (await readWallet(db, actor.uid, { actor }))
+          .available,
+      };
+    },
+
     /** New-version entry (#126): the finished book's own package at its
      * current published revision (null when unavailable) and the balance.
      * A new version never changes the book's size. */
@@ -2004,7 +2022,8 @@ export function bookletApplication(
         `/api/booklets/${encodeURIComponent(productionId)}/assets/${encodeURIComponent(assetId)}`;
       const config = p.creativeConfigSnapshot;
       const pages = p.subjects.filter((s) => s.kind === "page");
-      const actions = await availableActions(p, locks);
+      const names = await currentNames(p);
+      const actions = await availableActions(p, locks, names);
       return {
         simulated: (await fakeProductions(db, actor.uid, [productionId])).has(
           productionId,
@@ -2044,7 +2063,7 @@ export function bookletApplication(
         subjects: p.subjects.map((s) => ({
           id: s.id,
           kind: s.kind,
-          label: s.label,
+          label: names.get(s.id) ?? s.label,
           pageRole: s.pageRole,
           artifacts: s.artifacts.map((a) => ({
             id: a.id,
@@ -2969,6 +2988,7 @@ export function bookletApplication(
             () => true,
             () => false,
           ));
+      const names = await currentNames(p);
       const references = turns.flatMap(({ turn }) => turnReferences(turn));
       const simulatedParts = await fakeParts(db, actor.uid, {
         revisionIds: references.map(({ target }) => target.revisionId),
@@ -2990,10 +3010,13 @@ export function bookletApplication(
         canFinish,
         finished: finishedOf(p.subjects, {
           styleLocked: Boolean(p.stageLocks.style),
-          names: await drawnNames(p),
+          names,
         }),
         pictures,
-        change: await changeScope(p, turns.at(-1)),
+        change: await changeScope(p, turns.at(-1), names),
+        locked: bookletLockStages.filter((stage) =>
+          bookletStageLocked(p, stage),
+        ),
         canvas: {
           width: p.creativeConfigSnapshot.canvas.width,
           height: p.creativeConfigSnapshot.canvas.height,

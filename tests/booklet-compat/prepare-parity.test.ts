@@ -489,5 +489,10 @@ test("app Prepare equals the package's for matched reference labels and BOM-edge
   assert.equal(hash(actual), hash(JSON.parse(expected)));
   const promptText = (actual.items as any[])[0].prepared.prompt as string;
   assert.match(promptText, /Attached picture 0 shows char-nour-reference\./);
+  // Leo lost his new hat on two pages: Nora's own picture also showed him, in his old clothes.
+  assert.match(
+    promptText,
+    /char-nour-reference\.\nUnless the specification or a correction asks otherwise, copy the look of anyone with a picture of their own only from that picture,/,
+  );
   assert.match(promptText, /Correct this:\n\ufeff Fix Mia's hat\. \u0085\n/);
 });

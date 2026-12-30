@@ -773,6 +773,36 @@ test("booklet step limits", async (t) => {
           pausedState.pauseReason,
           "The review found a title mismatch I cannot correct yet.",
         );
+        // A cause from the short list shows its translated message in place of the
+        // Manager's sentence; an unknown one keeps the sentence (#271, 2026-12-23).
+        for (const [cause, pause, said] of [
+          ["check_unclear", "check-unclear", false],
+          ["made_up", "general", true],
+        ] as const) {
+          const named = {
+            ...held,
+            execution: {
+              ...held.execution!,
+              outputs: {
+                booklet_result: JSON.stringify({
+                  status: "partial",
+                  code: "paused",
+                  reason: "My own words.",
+                  cause,
+                }),
+              },
+            },
+          } as AiJob;
+          const state = await bookletPageState(
+            db,
+            uid,
+            production,
+            named,
+            false,
+          );
+          assert.equal(state.pause, pause);
+          assert.equal(state.pauseReason, said ? "My own words." : null);
+        }
         // A confirmed change ended the Run: the page shows the work while the change
         // starts, and the pause with Continue only once it has not started in time.
         const changeEnded = {
@@ -946,14 +976,14 @@ test("booklet step limits", async (t) => {
         assert.equal((await stateOf(null)).autoContinue, false);
         const first = await make("auto-1", base, "step_budget");
         const one = await stateOf(first);
-        assert.equal(one.pause, "general");
+        assert.equal(one.pause, "run-length");
         assert.equal(one.autoContinue, true);
         const second = await make("auto-2", base + 1000, "step_budget");
         const third = await make("auto-3", base + 2000, "step_budget");
         assert.equal((await stateOf(third)).autoContinue, true);
         // The fourth in a row: the page shows the pause instead.
         const fourth = await make("auto-4", base + 3000, "step_budget");
-        assert.equal((await stateOf(fourth)).pause, "general");
+        assert.equal((await stateOf(fourth)).pause, "run-length");
         assert.equal((await stateOf(fourth)).autoContinue, false);
         // A run of other outcomes before it breaks the count.
         const other = await make("auto-5", base + 4000, "paused");
@@ -973,7 +1003,7 @@ test("booklet step limits", async (t) => {
           const shown = await stateOf(
             (await aiJobs(db).findOne({ _id: fifth._id }))!,
           );
-          assert.equal(shown.pause, "general");
+          assert.equal(shown.pause, "run-length");
           assert.equal(shown.autoContinue, false);
         }
         await aiJobs(db).updateOne(

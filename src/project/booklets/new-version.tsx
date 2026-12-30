@@ -14,6 +14,7 @@ import {
   bookletRunReferenceSchema,
   type BookletPackageSummary,
 } from "./application-contract";
+import { creditsMayHaveChanged } from "./conversation/credit-balance";
 
 type Problem = "unavailable" | "failed" | "unknown" | "changed";
 
@@ -104,6 +105,7 @@ export function useNewVersion(productionId: string) {
       );
       router.push(`/books/${encodeURIComponent(result.productionId)}`);
     } catch (error) {
+      creditsMayHaveChanged();
       const code = error instanceof ApiError ? error.code : "";
       if (code === "INSUFFICIENT_CREDITS") await review(quote.change);
       else if (bookletEditableErrors.includes(code)) {

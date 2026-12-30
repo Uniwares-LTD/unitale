@@ -2868,10 +2868,10 @@ test("manuscript:write receives existing descriptions as input (never sources) a
       { id: "new-char", kind: "character", label: "Pip" },
     );
     // A stale description leaves out its outdated body but keeps the character's current
-    // name: a rename (Maya to Mia) changes the description, never the label.
+    // name, also as its label: the writer never sees the first name (Maya to Mia).
     assert.deepEqual(
       existing.find((s: any) => s.id === "stale-char"),
-      { id: "stale-char", kind: "character", label: "Maya", name: "Mia" },
+      { id: "stale-char", kind: "character", label: "Mia", name: "Mia" },
     );
 
     const reconcile = await fillAction(
