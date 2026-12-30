@@ -263,6 +263,21 @@ function refusedCount(c: Obj, action: string) {
   );
 }
 
+/** Why a Run that saved nothing for eight steps stops. */
+export function noProgress(state: Obj) {
+  return (
+    "The booklet manager made no progress in " +
+    pyStr(state.idle) +
+    " steps (last: " +
+    ((state.journal || []) as J[])
+      .filter(isObj)
+      .slice(-4)
+      .map((x: Obj) => pyStr(get(x, "action")) + " " + pyStr(get(x, "outcome")))
+      .join(", ") +
+    "). Continue the booklet to try again."
+  );
+}
+
 /** The Run is ending: a continued Run may read, retry and count again. */
 export function guardPaused(context: Obj, reason: string, code: string) {
   const c = fresh(context);
@@ -408,23 +423,9 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       "paused",
     );
   const previous = state.lastResult || {};
-  const journal = (state.journal || []).filter(isObj);
   if (isInt(state.idle) && state.idle >= 8)
     // Eight turns of reads and refusals with nothing saved: stop paying to loop (#64, run 1afb2236).
-    throw new GuardPause(
-      "The booklet manager made no progress in " +
-        pyStr(state.idle) +
-        " steps (last: " +
-        journal
-          .slice(-4)
-          .map(
-            (x: Obj) =>
-              pyStr(get(x, "action")) + " " + pyStr(get(x, "outcome")),
-          )
-          .join(", ") +
-        "). Continue the booklet to try again.",
-      "loop_guard",
-    );
+    throw new GuardPause(noProgress(state), "loop_guard");
   if (
     action === "read_document" &&
     previous.unchanged === true &&

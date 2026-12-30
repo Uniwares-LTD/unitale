@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test, { after, before, beforeEach } from "node:test";
-import { type CommandStartedEvent, type Db, MongoClient } from "mongodb";
+import {
+  type ClientSession,
+  type CommandStartedEvent,
+  type Db,
+  MongoClient,
+} from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import {
+  exchangeProduction,
   exchangeRead,
   exchangeTransaction,
   policyRowKey,
@@ -296,6 +302,88 @@ test("a failed exchange keeps none of its records, and a duplicate keeps its cod
     { code: 11000 },
   );
   assert.equal(await rows("bookletRevisions").countDocuments(), 0);
+});
+
+test("the production's last save goes in one command with the records that wait, under its version check", async () => {
+  const save = (bound: Db, session: ClientSession, version: number) => {
+    const productions = bound.collection<{ _id: string; version: number }>(
+      "bookletProductions",
+    );
+    exchangeProduction(bound).stage(
+      { _id: "p", ownerId: "owner", bookletId: "book", version: version + 1 },
+      version,
+      async (production, base) => {
+        const { modifiedCount } = await productions.replaceOne(
+          { _id: "p", version: base },
+          production as never,
+          { session },
+        );
+        if (modifiedCount !== 1) throw new Error("changed");
+      },
+    );
+  };
+  const stored = () =>
+    db
+      .collection<{ _id: string; version: number }>("bookletProductions")
+      .findOne({ _id: "p" });
+  await rows("bookletProductions").updateOne(
+    { _id: "p" },
+    { $set: { version: 1 } },
+  );
+  const commands = await during(() =>
+    exchangeTransaction(db, async (bound, session) => {
+      save(bound, session, 1);
+      assert.ok(exchangeProduction(bound).staged());
+      await exchangeProduction(bound).close();
+      assert.ok(!exchangeProduction(bound).staged());
+      assert.equal(exchangeProduction(bound).get("p")!.version, 2);
+      await bound
+        .collection("bookletRepositoryWrites")
+        .insertOne({ _id: "receipt" as never });
+    }),
+  );
+  assert.deepEqual(commands, ["bulkWrite"]);
+  assert.equal((await stored())!.version, 2);
+  assert.equal(await rows("bookletRepositoryWrites").countDocuments(), 1);
+  // A read of the production after the close still sees the save.
+  await exchangeTransaction(db, async (bound, session) => {
+    save(bound, session, 2);
+    await exchangeProduction(bound).close();
+    const read = await bound
+      .collection("bookletProductions")
+      .findOne({ _id: "p" as never });
+    assert.equal(read!.version, 3);
+  });
+  // Another version in the database: nothing of the exchange is kept.
+  await assert.rejects(
+    exchangeTransaction(db, async (bound, session) => {
+      save(bound, session, 7);
+      await exchangeProduction(bound).close();
+      await bound
+        .collection("bookletRepositoryWrites")
+        .insertOne({ _id: "lost" as never });
+    }),
+    /changed/,
+  );
+  assert.equal((await stored())!.version, 3);
+  assert.equal(await rows("bookletRepositoryWrites").countDocuments(), 1);
+  // Another write to it since the snapshot: the exchange runs again on the new row.
+  let attempts = 0;
+  await exchangeTransaction(db, async (bound, session) => {
+    attempts++;
+    const read = await bound
+      .collection("bookletProductions")
+      .findOne({ _id: "p" as never });
+    if (attempts === 1)
+      await rows("bookletProductions").updateOne(
+        { _id: "p" },
+        { $set: { version: 10 } },
+      );
+    save(bound, session, read!.version);
+    await exchangeProduction(bound).close();
+  });
+  assert.equal(attempts, 2);
+  assert.equal((await stored())!.version, 11);
 });
 
 test("two exchanges that add the same record collide, and the second runs again", async () => {

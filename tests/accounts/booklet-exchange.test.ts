@@ -820,6 +820,16 @@ test("booklet exchange", async (t) => {
             event.command.update === "bookletProductions"
           )
             counts.productionWrites++;
+          // The last save goes with the records that wait, in one command (#271).
+          if (event.commandName === "bulkWrite") {
+            const listOf = (value: any) => value.documents ?? value;
+            const at = listOf(event.command.nsInfo).findIndex((entry: any) =>
+              entry.ns.endsWith(".bookletProductions"),
+            );
+            counts.productionWrites += listOf(event.command.ops).filter(
+              (op: any) => op.update === at,
+            ).length;
+          }
           if (
             event.commandName === "find" &&
             event.command.find === "bookletWork"
@@ -2187,6 +2197,144 @@ test("booklet exchange", async (t) => {
         });
         assert.equal(fixing.next, "child:manuscript", brief(fixing));
         assert.equal(JSON.parse(fixing.request).callId, "call-fix-1");
+      },
+    );
+    await t.test(
+      "a subject-scoped confirmed finding auto-cites its reviewed baseline (#251)",
+      async () => {
+        // #271/#251: fillStore.reviewed matched only artifact ids in coverage.targetIds,
+        // so findings whose coverage named the parent subject id (e.g. whole_book) could
+        // not auto-cite the reviewed baseline revision.
+        const current = await production();
+        const story = current.subjects[0].artifacts[0];
+        const baseline = await db
+          .collection("bookletRevisions")
+          .findOne({ _id: story.currentRevisionId as never });
+        assert.ok(baseline);
+        const newerId = "story-newer-unreviewed";
+        const newerContent = {
+          ...(baseline.content as Record<string, unknown>),
+          note: "newer",
+        };
+        await db.collection("bookletRevisions").insertOne({
+          ...baseline,
+          _id: newerId as never,
+          ordinal: (baseline.ordinal as number) + 1,
+          content: newerContent,
+          contentHash: fingerprint(newerContent),
+          createdAt: new Date(Date.now() + 1000),
+        });
+        await db
+          .collection("bookletProductions")
+          .updateOne(
+            { _id: "production" as never },
+            { $set: { "subjects.0.artifacts.0.currentRevisionId": newerId } },
+          );
+        await db.collection("bookletAssessments").insertOne({
+          _id: "assessment-subject-scope" as never,
+          ownerId: "owner",
+          productionId: "production",
+          callId: "review-subject-scope",
+          createdAt: new Date(),
+          assessment: {
+            mode: "text",
+            targetHash: baseline.contentHash,
+            disposition: "repair",
+            limitations: [],
+            coverage: {
+              targetIds: [current.subjects[0].id],
+              referencePositions: [],
+            },
+            sources: [
+              {
+                artifactId: story.id,
+                revisionId: baseline._id,
+                contentHash: baseline.contentHash,
+              },
+            ],
+            findings: [
+              {
+                id: "finding-subject-scope",
+                classification: "confirmed",
+                criterion: "punctuation",
+                targetId: current.subjects[0].id,
+                expected: "Dialogue ends with punctuation",
+                observed: "Owl said hello",
+                correction: "End the dialogue with a full stop.",
+              },
+            ],
+          },
+        });
+        const priorFix = await db
+          .collection("bookletWork")
+          .findOne({ callId: "call-fix-1" });
+        if (priorFix)
+          await db
+            .collection("bookletWork")
+            .updateOne(
+              { callId: "call-fix-1" },
+              { $set: { status: "succeeded" } },
+            );
+        try {
+          const sent = await exchange({
+            fence: current.fenceCounter,
+            decision: {
+              reason: "Correct the subject-scoped confirmed finding.",
+              actions: [
+                {
+                  ...write("call-subject-fix", false),
+                  intent: "revise",
+                  items: [
+                    {
+                      itemId: "item-1",
+                      targetId: current.subjects[0].id,
+                      feedback: "End the dialogue with a full stop.",
+                      input: { instruction: "Correct the finding." },
+                    },
+                  ],
+                  registration: {
+                    targets: [story.id],
+                    correction: {
+                      family: "llm",
+                      findingIds: ["finding-subject-scope"],
+                    },
+                  },
+                },
+              ],
+            },
+          });
+          assert.equal(sent.next, "child:manuscript", brief(sent));
+          const req = JSON.parse(sent.request);
+          assert.equal(req.callId, "call-subject-fix");
+          assert.equal(req.sources[0].revisionId, baseline._id);
+        } finally {
+          await db
+            .collection("bookletProductions")
+            .updateOne(
+              { _id: "production" as never },
+              {
+                $set: {
+                  "subjects.0.artifacts.0.currentRevisionId": baseline._id,
+                },
+              },
+            );
+          await db
+            .collection("bookletAssessments")
+            .deleteOne({ _id: "assessment-subject-scope" as never });
+          await db
+            .collection("bookletRevisions")
+            .deleteOne({ _id: newerId as never });
+          await db
+            .collection("bookletWork")
+            .deleteOne({ callId: "call-subject-fix" });
+          if (priorFix)
+            await db
+              .collection("bookletWork")
+              .updateOne(
+                { callId: "call-fix-1" },
+                { $set: { status: priorFix.status } },
+              );
+        }
       },
     );
     await t.test(
@@ -3870,11 +4018,22 @@ test("booklet exchange", async (t) => {
         assert.equal(waiting.next, "wait", brief(waiting));
         assert.match(waiting.waitForm, /^Booklet retry wait [a-f0-9]{64}$/);
         await db.collection("bookletWork").deleteOne({ callId: "call-retry" });
-        const paused = await exchange({
+        const pausing = {
           fence: waiting.fence,
-          decision: { reason: "Stop here.", actions: [{ action: "pause" }] },
-        });
+          decision: {
+            reason: "Stop here.",
+            actions: [{ action: "pause", cause: "check_unclear" }],
+          },
+        };
+        const paused = await exchange(pausing);
         assert.equal(paused.next, "pause", brief(paused));
+        // The named cause reaches the Run's outcome beside the reason (#271).
+        assert.deepEqual(
+          ((r) => [r.code, r.reason, r.cause])(JSON.parse(paused.result)),
+          ["paused", "Stop here.", "check_unclear"],
+        );
+        // A resend answers with the same cause.
+        assert.equal((await exchange(pausing)).result, paused.result);
         // A Dify step must be the last action (S4).
         const order = await exchange({
           fence: paused.fence,
@@ -8007,6 +8166,26 @@ test("booklet exchange", async (t) => {
           assert.equal(paused.next, "pause", brief(paused));
           assert.equal(JSON.parse(paused.result).status, "partial");
           assert.equal(paused.carry, "");
+          // Answers the app cannot read save nothing: after eight, the next one stops the Run
+          // as the guard stops any other steps without progress (#271).
+          const idle = (await production()).checkpoint.idle ?? 0;
+          let answer: any;
+          let sent = 0;
+          do
+            answer = await graph(JSON.stringify({ fence: await fenceNow() }), {
+              reason: "Cut short.",
+              decision: '[{"action":"pause"',
+            });
+          while (++sent < 12 && answer.next !== "pause");
+          assert.equal(sent, 9 - idle, brief(answer));
+          assert.equal(answer.code, "loop_guard");
+          assert.match(JSON.parse(answer.view).text, /made no progress/);
+          // Continue starts counting again.
+          const resumed = await graph(
+            JSON.stringify({ fence: await fenceNow() }),
+            { reason: "Cut short.", decision: '[{"action":"pause"' },
+          );
+          assert.equal(resumed.next, "decide-strong", brief(resumed));
         } finally {
           exchangeResultWait.answerMs = wait;
         }

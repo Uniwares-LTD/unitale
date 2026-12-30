@@ -76,6 +76,8 @@ type ExchangeState = {
   flushing?: Promise<void>;
   /** Set while the flush starts its own write, which must not wait for itself. */
   ownWrite?: boolean;
+  /** The staged save is the last one: it is sent with the records that wait (`close`). */
+  closing?: boolean;
   work: WorkReads;
   /** Reads remembered for this attempt (`exchangeRead`). */
   reads: Reads;
@@ -90,10 +92,12 @@ type ExchangeState = {
    * Inserts not sent yet, oldest first (`exchangeTransaction`); undefined where nobody
    * would send them, so every insert is sent at once.
    */
-  pending?: { collection: string; document: Document }[];
+  pending?: Waiting[];
   /** The last send of them, which every later read waits for. */
   sending?: Promise<void>;
 };
+/** A write not sent yet: a new record, or the production's last save. */
+type Waiting = { collection: string; document: Document; replaces?: Document };
 /**
  * Collections whose rows an exchange only adds. Nothing in it needs their insert before
  * it commits, so they are sent together. A read or another write of one of them sends
@@ -127,13 +131,27 @@ async function sendWaiting(
   const waiting = state.pending;
   if (!waiting?.length) return;
   state.pending = [];
+  await sendTogether(db, session, waiting);
+}
+
+async function sendTogether(
+  db: Db,
+  session: ClientSession,
+  waiting: Waiting[],
+) {
   try {
-    await db.client.bulkWrite(
-      waiting.map(({ collection, document }) => ({
-        name: "insertOne" as const,
-        namespace: db.databaseName + "." + collection,
-        document,
-      })),
+    return await db.client.bulkWrite(
+      waiting.map(({ collection, document, replaces }) => {
+        const namespace = db.databaseName + "." + collection;
+        return replaces
+          ? {
+              name: "replaceOne" as const,
+              namespace,
+              filter: replaces,
+              replacement: document,
+            }
+          : { name: "insertOne" as const, namespace, document };
+      }),
       { session },
     );
   } catch (error) {
@@ -353,6 +371,20 @@ function boundCollection<T extends Document>(
         // Any other read or write of a production first writes the staged one (#64).
         const own = state.ownWrite;
         state.ownWrite = false;
+        // The last save goes first in one command with the records that still wait.
+        if (own && state.closing && name === "replaceOne") {
+          const waiting: Waiting[] = [
+            {
+              collection: collection.collectionName,
+              document: args[1] as Document,
+              replaces: args[0] as Document,
+            },
+            ...(state.pending ?? []),
+          ];
+          state.pending = [];
+          delete state.production;
+          return sendTogether(db, session, waiting);
+        }
         return (async () => {
           if (!own) await flush(state);
           // Any write to a production drops the copy; the repository's save sets it again.
@@ -605,8 +637,9 @@ export async function plainTransaction<T>(
 
 /**
  * One exchange's transaction: `effect` runs on a session-bound view of `db`
- * (`sessionDb`), and the records it only adds are sent together before the commit. Each
- * attempt starts with nothing remembered and nothing waiting.
+ * (`sessionDb`), and the records it only adds are sent together before the commit, with
+ * the production's last save. Each attempt starts with nothing remembered and nothing
+ * waiting.
  */
 export function exchangeTransaction<T>(
   db: Db,
@@ -617,6 +650,11 @@ export function exchangeTransaction<T>(
     const state = (view as Db & { [memo]: ExchangeState })[memo];
     state.pending = [];
     const result = await effect(view, session);
+    if (state.closing) {
+      // An earlier send may still run: a session takes one command at a time.
+      await state.sending;
+      await flush(state);
+    }
     await sendInserts(db, session, state);
     return result;
   });
@@ -662,15 +700,22 @@ export function exchangeProduction(db: Db) {
       if (state.staged && state.production?._id !== production._id)
         throw new Error("A booklet exchange stages one production.");
       state.staged = { base: state.staged?.base ?? base, write };
+      state.closing = false;
       state.production = structuredClone(production);
     },
-    /** Writes the staged production, if any. */
-    flush() {
-      return state ? flush(state) : Promise.resolve();
+    /**
+     * The staged save is the exchange's last: `exchangeTransaction` writes it in one
+     * command with the records still waiting. Elsewhere it is written now.
+     */
+    close(): Promise<void> {
+      if (!state) return Promise.resolve();
+      if (!state.pending) return flush(state);
+      state.closing = !!state.staged;
+      return Promise.resolve();
     },
-    /** Whether a save is not written yet. */
+    /** Whether a save is not written yet, nor left for the end by `close`. */
     staged() {
-      return !!state?.staged;
+      return !!state?.staged && !state.closing;
     },
   };
 }
