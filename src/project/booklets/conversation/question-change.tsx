@@ -19,11 +19,13 @@ import {
   bookletRevisionQuoteSchema,
   bookletRunReferenceSchema,
   bookletViewSchema,
+  type BookletChangeEffect,
   type BookletConversation,
   type BookletProductionCommand,
 } from "../application-contract";
 import { creditsMayHaveChanged } from "./credit-balance";
 import type { BookletReply } from "../turn-contract";
+import { ChangeEffect } from "./change-notes";
 
 type Scope = NonNullable<BookletConversation["change"]>;
 type Asked = { requestId: string; key: string; reply: BookletReply };
@@ -42,9 +44,9 @@ export const firstTicked = (scope: Scope) =>
   choosesFrom(scope) ? [] : scope.subjects.map((subject) => subject.id);
 
 /**
- * R06 at a question: a change the creator types at an open question is a revision of
- * what the question shows. It is priced first (the package's included change, or
- * credits), and only their confirmation sends the reply and starts the change.
+ * G21: a change the Manager proposes at a question is priced as soon as the turn opens
+ * (the package's included change, or credits), and only the creator's confirmation sends
+ * the reply and starts the change. Its scope is the app's, derived from the proposal.
  */
 export function useQuestionChange(
   productionId: string,
@@ -62,6 +64,7 @@ export function useQuestionChange(
     quoteHash: string;
     credits: number;
     available: number;
+    effect: BookletChangeEffect | null;
   } | null>(null);
   const [quoting, setQuoting] = useState(false);
   // A price that arrives after Cancel is not shown: it would lock the text again (#251).
@@ -78,14 +81,16 @@ export function useQuestionChange(
   // the picture, changed nothing they asked for, and could leave the book stuck (#309).
   const [about, setAbout] = useState<"look" | "words" | null>(null);
   const choosable = choosesFrom(scope);
-  const subjects = (scope?.subjects ?? [])
+  const available = (scope?.subjects ?? [])
     .filter((subject) => !choosable || !subject.soldOut)
-    .map((subject) => subject.id)
-    .filter((id) => !choosable || !picked || picked.includes(id));
+    .map((subject) => subject.id);
+  const subjects = available.filter(
+    (id) => !choosable || !picked || picked.includes(id),
+  );
 
   async function review(
     next: Asked,
-    chosen: string[] = subjects,
+    wanted: string[] = subjects,
     looks = about === "look",
   ) {
     if (!scope || quoting) return;
@@ -94,6 +99,9 @@ export function useQuestionChange(
       setAbout(null);
       looks = false;
     }
+    // Nothing ticked has no price: priced again, it is offered as at first, none ticked.
+    const none = choosable && !wanted.length;
+    const chosen = none ? available : wanted;
     setAsked(next);
     setProblem(null);
     // Nothing to price: no change is left for this part and none can be bought (#251).
@@ -116,7 +124,7 @@ export function useQuestionChange(
         },
       });
       if (turn !== pricing.current) return;
-      const ticked = picked ? chosen : firstTicked(scope);
+      const ticked = picked && !none ? chosen : firstTicked(scope);
       if (choosable && !picked) setPicked(ticked);
       setQuote({
         requestId,
@@ -125,6 +133,7 @@ export function useQuestionChange(
         quoteHash: result.quoteHash,
         credits: result.credits,
         available: result.availableCredits,
+        effect: result.effect,
       });
     } catch {
       if (turn !== pricing.current) return;
@@ -239,14 +248,26 @@ export function useQuestionChange(
 
 export function QuestionChangeQuote({
   state,
+  onCancel = state.cancel,
   onDrop,
-  onDecline,
+  decline = false,
+  cancelLabel,
+  onReprice,
+  replying = false,
 }: {
   state: ReturnType<typeof useQuestionChange>;
-  /** The creator goes on without the change: the typed text goes too. */
-  onDrop: () => void;
-  /** Where the words must still answer the question: sends them without the change. */
-  onDecline?: (reply: BookletReply) => void;
+  /** Cancel declines the proposal: a plain reply the Manager reads (G21). */
+  onCancel?: () => void;
+  /** Clears the refused typed words when the creator chooses to start over (#309). */
+  onDrop?: () => void;
+  /** Whether the typed words must answer the open question rather than be dropped (#309). */
+  decline?: boolean;
+  /** The proposal's decline wording, so the button says what it does (G21). */
+  cancelLabel?: string;
+  /** Prices the proposal again after its price could not be read or changed (G21). */
+  onReprice?: () => void;
+  /** A typed answer to the same question is on its way: only one of the two may go. */
+  replying?: boolean;
 }) {
   const t = useTranslations("ui");
   const { quote, problem } = state;
@@ -256,21 +277,6 @@ export function QuestionChangeQuote({
     unknown: t("mc0cbfcd14937"),
     changed: t("me90b5655e574"),
   };
-  const { asked } = state;
-  const decline = onDecline && asked ? () => onDecline(asked.reply) : undefined;
-  // Beside it, a way back: the typed words stay, to reword or to choose an answer (#251).
-  const back = (width = "") =>
-    decline && (
-      <Button
-        type="button"
-        variant="outline"
-        className={`min-h-(--control-touch-sm) ${width}`}
-        disabled={state.starting}
-        onClick={state.cancel}
-      >
-        {t("m19766ed6ccb2")}
-      </Button>
-    );
   // Nothing is ticked yet, so there is no price to show or to be short of.
   const undecided =
     !!quote && state.choices.length > 0 && !quote.subjects.length;
@@ -282,17 +288,10 @@ export function QuestionChangeQuote({
         <Button
           type="button"
           className="min-h-(--control-touch-sm) w-full"
-          onClick={
-            decline ??
-            (() => {
-              state.cancel();
-              onDrop();
-            })
-          }
+          onClick={onCancel}
         >
           {t("m0c58a776bd06")}
         </Button>
-        {back("w-full")}
       </div>
     );
   if (state.asking)
@@ -335,7 +334,7 @@ export function QuestionChangeQuote({
         <Notice title={t("m2160622b8ebb")} />
         {/* Where the words must answer the question, sending them would ask for the
             refused change: the creator rewords them instead. */}
-        {!decline && (
+        {!decline && onDrop && (
           <Button
             type="button"
             className="min-h-(--control-touch-sm) w-full"
@@ -361,6 +360,27 @@ export function QuestionChangeQuote({
   return (
     <div className="space-y-3" role="status">
       {problem && <Notice tone="error" title={problemText[problem]} />}
+      {/* Without a price there is no card: the creator can still ask again or decline. */}
+      {!quote && onReprice && (
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton
+            pending={state.quoting}
+            className="min-h-(--control-touch-sm) grow"
+            onClick={onReprice}
+          >
+            {t("md8b8392e2c54")}
+          </SubmitButton>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-(--control-touch-sm)"
+            disabled={state.quoting}
+            onClick={onCancel}
+          >
+            {cancelLabel ?? t("m19766ed6ccb2")}
+          </Button>
+        </div>
+      )}
       {quote && (
         <>
           <p className="text-body font-medium">{t("m0dbae31fbca5")}</p>
@@ -400,6 +420,8 @@ export function QuestionChangeQuote({
               </div>
             </FieldSet>
           )}
+          {/* With nothing ticked there is no change to describe. */}
+          {quote.effect && !undecided && <ChangeEffect effect={quote.effect} />}
           {!undecided && (
             <p className="text-supporting text-muted-foreground">
               {quote.credits === 0
@@ -424,18 +446,17 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm) w-full"
-                onClick={decline ?? state.cancel}
+                onClick={onCancel}
               >
-                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
-              {back("w-full")}
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
               <SubmitButton
                 pending={state.starting}
                 // A new tick is not in the change until its price is back.
-                disabled={undecided || state.quoting}
+                disabled={undecided || state.quoting || replying}
                 className="min-h-(--control-touch-sm) grow"
                 onClick={() => void state.start()}
               >
@@ -445,12 +466,13 @@ export function QuestionChangeQuote({
                 type="button"
                 variant="outline"
                 className="min-h-(--control-touch-sm)"
-                disabled={state.starting}
-                onClick={decline ?? state.cancel}
+                // A start that may be saved is tried again, not declined: its
+                // confirmation is already the question's answer.
+                disabled={state.starting || state.retrying}
+                onClick={onCancel}
               >
-                {decline ? t("m0c58a776bd06") : t("m19766ed6ccb2")}
+                {cancelLabel ?? t("m19766ed6ccb2")}
               </Button>
-              {back()}
             </div>
           )}
         </>

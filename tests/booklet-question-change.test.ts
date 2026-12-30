@@ -54,13 +54,10 @@ function buttons(
       start: async () => void calls.push("start"),
       cancel: () => void calls.push("cancel"),
     } as unknown as State,
+    onCancel: () => void calls.push("decline"),
+    cancelLabel: messages[locale].ui.m1c5c33202f9c,
     onDrop: () => void calls.push("drop"),
-    onDecline: corrections
-      ? (sent: unknown) => {
-          assert.equal(sent, reply);
-          calls.push("decline");
-        }
-      : undefined,
+    decline: corrections,
   };
   const found: { text: string; disabled: boolean; press: () => string[] }[] =
     [];
@@ -104,38 +101,28 @@ function buttons(
 for (const locale of ["en", "ar"] as const) {
   const ui = messages[locale].ui;
   const confirm = ui.m3339589ca259;
-  const goOn = ui.m0c58a776bd06;
-  const cancel = ui.m19766ed6ccb2;
+  const keep = ui.m1c5c33202f9c;
 
-  test(`a corrections question gives a way back from its price (#251, ${locale})`, () => {
+  test(`a proposed change always has a way out (#251, G21, ${locale})`, () => {
     for (const [state, expected] of [
-      [{ credits: 5 }, [confirm, goOn, cancel]],
+      [{ credits: 5 }, [confirm, keep]],
       // Credits are missing.
-      [{ credits: 9 }, [goOn, cancel]],
-      // No change is left.
-      [{ soldOut: true }, [goOn, cancel]],
+      [{ credits: 9 }, [keep]],
+      // No change is left: the book goes on without it.
+      [{ soldOut: true }, [ui.m0c58a776bd06]],
     ] as const) {
       const shown = buttons(locale, state);
       assert.deepEqual(
         shown.map((b) => b.text),
         expected,
       );
-      // Cancel sends nothing and drops no words; going on sends them once.
-      assert.deepEqual(shown.at(-1)!.press(), ["cancel"]);
-      assert.deepEqual(shown.at(-2)!.press(), ["decline"]);
+      // It tells the Manager, so the question is answered and the book goes on.
+      assert.deepEqual(shown.at(-1)!.press(), ["decline"]);
     }
     assert.ok(
       buttons(locale, { credits: 5, starting: true }).at(-1)!.disabled,
       "no way back once the change is starting",
     );
-  });
-
-  test(`other questions keep their one way out (${locale})`, () => {
-    const texts = (state: Parameters<typeof buttons>[1]) =>
-      buttons(locale, state, false).map((b) => b.text);
-    assert.deepEqual(texts({ credits: 5 }), [confirm, cancel]);
-    assert.deepEqual(texts({ credits: 9 }), [cancel]);
-    assert.deepEqual(texts({ soldOut: true }), [goOn]);
   });
 }
 
@@ -204,9 +191,11 @@ test("a price that arrives after Cancel is not shown (#251)", async (t) => {
   const price = { quoteHash: "h", credits: 5, units: 1, availableCredits: 9 };
   let answer: (() => void) | undefined;
   let fails = false;
+  const sent: string[][] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/csrf")) return Response.json({ token: "a".repeat(64) });
     if (init.method !== "POST") return Response.json(view);
+    sent.push(JSON.parse(String(init.body)).subjects);
     await new Promise<void>((done) => (answer = done));
     return fails ? Response.json({}, { status: 500 }) : Response.json(price);
   });
@@ -263,6 +252,14 @@ test("a price that arrives after Cancel is not shown (#251)", async (t) => {
       { quote: null, problem: null, quoting: false, open: null },
     );
   }
+  // Priced again with nothing ticked (a failed send), it asks for all and ticks none.
+  fails = false;
+  await priced(read().review(asked));
+  assert.deepEqual(read().quote?.subjects, []);
+  await priced(read().review(asked));
+  assert.deepEqual(sent.at(-1), ["ada", "ben"]);
+  assert.deepEqual(read().quote?.subjects, []);
+  read().cancel();
   // The next change is priced as usual.
   fails = false;
   await priced(read().review(asked));

@@ -8,7 +8,8 @@
 //                         an image-executor prepare of n > 1 pictures adds "=<n>" (K11).
 //                         Such a prepare is scored by its count only: which subjects, and
 //                         in which order, is the app's fill and guard to check;
-//   - request_human:      "request_human:approval", "request_human:styles" or
+//   - request_human:      "request_human:approval", "request_human:styles",
+//                         "request_human:change" (a proposed change, G21) or
 //                         "request_human:questions=<n>";
 //   - any other action:   its name, e.g. "index" or "pause".
 // A pattern matches a signature that equals it or starts with it followed by "." or "=",
@@ -50,6 +51,7 @@ export function signature(action) {
     if (parts.some((p) => p?.type === "approval"))
       return "request_human:approval";
     if (parts.some((p) => p?.type === "styles")) return "request_human:styles";
+    if (parts.some((p) => p?.type === "change")) return "request_human:change";
     return `request_human:questions=${parts.filter((p) => p?.type === "question").length}`;
   }
   return action.action;

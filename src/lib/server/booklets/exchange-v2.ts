@@ -6,6 +6,7 @@ import type { AiJob } from "../ai/jobs";
 import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { canonical, fingerprint } from "../foundation/canonical";
+import { currentCreativeConfig } from "./change-allowance";
 import { bookletContext, bookletConflict } from "./context";
 import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
 import { originId } from "./call-origins";
@@ -63,6 +64,7 @@ import {
   guardRefused,
   noProgress,
   guardServices,
+  confirmedUnstarted,
   plainlyAnswered,
   withGuardOptions,
   type GuardStep,
@@ -3506,7 +3508,11 @@ export function bookletExchangeToolV2(deps: {
     return {
       production: {
         brief: production.brief ?? null,
-        creativeConfig: production.creativeConfigSnapshot ?? null,
+        creativeConfig: production.creativeConfigSnapshot
+          ? currentCreativeConfig(
+              production as Parameters<typeof currentCreativeConfig>[0],
+            )
+          : null,
         sourceProductionId: sourceId,
         ...(source ? { sourceSubjects: source.subjects ?? [] } : {}),
       },
@@ -4313,10 +4319,11 @@ export function recordAnswers(
   const repeatable =
     typeof interaction.turnHash === "string" &&
     interaction.change === undefined &&
+    !confirmedUnstarted({ ...interaction, response: reply }) &&
     plainlyAnswered(reply);
   const isChange = interaction.change !== undefined;
   const shown = (part: unknown) =>
-    isObj(part) ? cut(part.prompt ?? part.subject, 160) : "";
+    isObj(part) ? cut(part.prompt ?? part.subject ?? part.summary, 160) : "";
   const entry = (part: unknown, r: unknown): AnsweredRecord | null => {
     if (!isObj(r)) return null;
     const choices =
@@ -4333,10 +4340,23 @@ export function recordAnswers(
       requestId,
       prompt: shown(part),
       choices,
-      ...(isObj(part) && part.type === "question" && choices.length
+      // A proposal's "confirm" or "decline" is kept too (G21): the words that asked for a
+      // declined change stay in this list, so a later specialist must see the decline.
+      ...(isObj(part) &&
+      (part.type === "question" || part.type === "change") &&
+      choices.length
         ? { labels: chosenLabels(part, choices).map((v) => cut(v, 160)) }
         : {}),
-      text: isChange ? cut(r.text, pinnedChangeTextMax) : cut(r.text, 200),
+      // A confirmed proposal (G21) is answered "confirm": the change is in the words that
+      // asked for it, which later specialists read here.
+      text: isChange
+        ? cut(
+            [interaction.asked, r.text]
+              .filter((v) => typeof v === "string" && v !== "")
+              .join("\n"),
+            pinnedChangeTextMax,
+          )
+        : cut(r.text, 200),
       ...(isChange ? { change: true } : {}),
       ...(id ? { id } : {}),
       ...(repeatable

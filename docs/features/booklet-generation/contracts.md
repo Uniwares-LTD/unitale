@@ -64,7 +64,15 @@ presentation of one Manager `request_human` call (optional `turn` field). It has
 parts in Manager order and exactly one interaction: a question (`text`, `single` or
 `multiple`, with `freeText`), a style choice or an approval of one exact revision. It
 may also have prose, overview, synopsis, character, location, image cards and at most one
-milestone. A **reply** is `answer {choices, text}`, `approve {target}` or
+milestone. Instead of those interactions a turn may hold exactly one **proposed change**
+(G21): `{type:"change", id, targets:[artifact IDs], summary}`. The app adds Confirm and
+Decline; it answers `answer {choices:["confirm"|"decline"], text}`. The repository refuses a
+proposal whose targets are not saved or not of one category (`change-target`), whose stage
+is locked (`change-locked`), or that the order neither includes nor prices
+(`change-not-offered`), or whose book is already finished, where pages are edited instead
+(`change-finished`), and the Manager passes the reason on. Confirm arrives only through
+`start-revision` with `question` set to the proposal, in the proposal's own scope; the
+`reply` command refuses it. A decline is an ordinary reply. A **reply** is `answer {choices, text}`, `approve {target}` or
 `changes {target, text}`, checked against its turn and sent as the raw-v1 response
 JSON. A single question takes at most one option, optionally with a typed note
 when it allows free text. The repository binds shown revisions to request targets and images to that
@@ -78,6 +86,14 @@ reads. `start-idea` is the idea-only start with the same quote and credit consen
 entry keeps the consented payload in account-scoped tab storage before submitting.
 If the response is lost, the owner can retry the same request after reloading, using
 its original key and quote.
+
+A `quote-revision` result also has `effect` (#309): `redo` and `keep` (story, style, and
+counts of characters or places and of pages), `redraw` (counts of pictures) and
+`locksNext`, or null on a finished book. The conversation response has `locked`, the
+stages the book can no longer change. Both are read from saved work, for display only,
+and add nothing to the stored model. Starting the change counts the same redone work again
+for its call allowance, 8 text and 2 image calls per item (`changeAllowances`, see the
+[model](model.md)); neither command takes that count or returns it.
 
 The production command `reply {key, requestId, reply}` submits a reply to a turn.
 `GET /api/booklets?section=default` returns the default package and available

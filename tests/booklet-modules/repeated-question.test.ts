@@ -557,40 +557,43 @@ test("a corrections question is asked again until its version is kept, and alway
   assert.match(mixed.reason, /alone in its turn/);
 });
 
-test("words typed at a corrections question are a change, unless it is kept (#251)", async () => {
-  const { typedChange } =
-    await import("../../src/project/booklets/turn-contract");
-  const question = (id: string, options: string[]): any => ({
-    type: "question",
-    id,
-    options: options.map((o) => ({ id: o, label: o })),
-  });
-  const reply = (choices: string[], text: string): any => ({
-    version: 1,
-    kind: "answer",
-    choices,
-    text,
-  });
-  const chips = question("corrections", ["keep", "change"]);
-  assert.equal(typedChange(chips, reply([], "a red hat")), true);
-  assert.equal(typedChange(chips, reply(["change"], "a red hat")), true);
-  assert.equal(typedChange(chips, reply(["change"], "")), false);
-  assert.equal(typedChange(chips, reply(["keep"], "thanks")), false);
-  assert.equal(
-    typedChange(question("corrections", []), reply([], "a red hat")),
-    true,
+// Found while merging main into G21 (2026-12-28): both refused a change the creator wanted.
+const proposal = (id: string, ...targets: string[]) => ({
+  ...request({ type: "change", id, targets, summary: "A new hat." }),
+  targets: targets.map((artifactId) => ({
+    artifactId,
+    revisionId: "rev-" + artifactId,
+  })),
+});
+const proposed = (turn: ReturnType<typeof proposal>, response: string) => ({
+  requestId: "r1",
+  part: turn.turn.parts[1],
+  response,
+  turnHash: turnHashOf(turn),
+  shownHash: shownHashOf(turn),
+});
+const refusedAgain = (
+  interaction: ReturnType<typeof proposed>,
+  turn: ReturnType<typeof proposal>,
+) => {
+  const list = recordAnswers([], interaction, interaction.response);
+  return (
+    repeatsAnswered(interaction, turn) ||
+    !!repeatsEarlierAnswer(list, null, turn) ||
+    !!repeatsAnsweredId(list, null, turn)
   );
-  // Every other question is as before.
-  const other = question("story", ["continue", "finish"]);
-  assert.equal(typedChange(other, reply([], "a red hat")), true);
-  assert.equal(typedChange(other, reply(["continue"], "a red hat")), false);
-  assert.equal(typedChange(question("name", []), reply([], "Nour")), false);
-  assert.equal(typedChange(null, reply([], "Nour")), false);
-  assert.equal(
-    typedChange(
-      { type: "approval" } as any,
-      { version: 1, kind: "changes" } as any,
-    ),
-    true,
-  );
+};
+
+test("a confirmed change that never started can be proposed again (G21)", () => {
+  const hat = proposal("hat", "fox");
+  assert.equal(refusedAgain(proposed(hat, reply(["confirm"])), hat), false);
+  // One the creator declined is not asked again.
+  assert.equal(refusedAgain(proposed(hat, reply(["decline"])), hat), true);
+});
+
+test("declining one change never refuses the same id for other work (G21)", () => {
+  const declined = proposed(proposal("hat", "fox"), reply(["decline"]));
+  const list = recordAnswers([], declined, declined.response);
+  assert.ok(repeatsAnsweredId(list, null, proposal("hat", "fox")));
+  assert.equal(repeatsAnsweredId(list, null, proposal("hat", "owl")), null);
 });

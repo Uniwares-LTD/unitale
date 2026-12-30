@@ -5,6 +5,7 @@ import { z } from "zod";
 import { fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict, bookletMissing } from "./context";
 import type { CreditActor } from "../store/credit-types";
+import { callLimits } from "./change-allowance";
 import { id } from "./documents";
 import { rateConfig } from "../../config/rate-limits";
 import { redis, resetBrokenRedis } from "../redis";
@@ -261,9 +262,10 @@ export function bookletTransfers(
         // A finite per-production staging budget prevents unbounded upload keys.
         const budgetId = fingerprint([actor.uid, productionId]);
         const used = await budgets.findOne({ _id: budgetId }, { session: s });
+        const limits = callLimits(p);
         const budget =
-          p.creativeConfigSnapshot.execution.maxImageCalls * 64 * 1024 * 1024 +
-          p.creativeConfigSnapshot.execution.maxTextCalls * 4 * 1024 * 1024;
+          limits.maxImageCalls * 64 * 1024 * 1024 +
+          limits.maxTextCalls * 4 * 1024 * 1024;
         if ((used?.bytes ?? 0) + input.bytes > budget)
           throw bookletConflict("Production transfer budget exceeded.");
         // Every reservation writes the same row, preventing concurrent write skew.

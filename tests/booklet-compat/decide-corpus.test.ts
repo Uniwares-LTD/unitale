@@ -24,7 +24,9 @@ const known = (pattern: string) => {
   if (bare.startsWith("service:"))
     return services.has(bare.slice(8).split(".")[0]);
   if (bare.startsWith("request_human:"))
-    return /^request_human:(approval|styles|questions(=[1-4])?)$/.test(bare);
+    return /^request_human:(approval|styles|change|questions(=[1-4])?)$/.test(
+      bare,
+    );
   return (
     (actions as string[]).includes(bare) &&
     bare !== "service" &&

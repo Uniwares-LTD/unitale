@@ -44,7 +44,7 @@ function render(
     React.createElement(
       NextIntlClientProvider,
       { locale, messages: locale === "en" ? en : ar, timeZone: "UTC" } as never,
-      React.createElement(QuestionChangeQuote, { state, onDrop: () => {} }),
+      React.createElement(QuestionChangeQuote, { state }),
     ),
   );
 }

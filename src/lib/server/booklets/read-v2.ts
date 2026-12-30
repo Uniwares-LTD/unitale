@@ -13,6 +13,7 @@ import {
 } from "./documents-v2";
 import { rawResponseTextSchema } from "../../contracts/runs";
 import type { Decision } from "../runs/service";
+import { currentCreativeConfig } from "./change-allowance";
 import { bookletConflict, bookletMissing } from "./context";
 import { id } from "./documents";
 
@@ -426,7 +427,7 @@ export async function readBookletDocumentV2(
       version: row.version,
       state: row.lifecycleState,
       brief: row.brief,
-      creativeConfig: row.creativeConfigSnapshot,
+      creativeConfig: currentCreativeConfig(row),
       subjects: row.subjects,
       stageLocks: Object.fromEntries(
         Object.entries(row.stageLocks).map(([stage, lock]) => [

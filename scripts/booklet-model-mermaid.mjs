@@ -33,7 +33,7 @@ export function renderMermaid(documents, relationships, complete) {
           "brief {} / creativeConfigSnapshot {}",
           "v2: retryPolicy {} / checkpointVersion / checkpoint?",
           "v2: stopRequested? {} / usage? {} / openRevisionChargeIds? []",
-          "v2: completedAsIs? {}",
+          "v2: changeAllowances? [] / completedAsIs? {}",
           "subjects[] {",
           "  id / kind / label",
           "  artifacts[] {id, kind, currentRevisionId, acceptedRevisionId}",
