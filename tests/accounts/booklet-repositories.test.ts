@@ -648,6 +648,30 @@ test("booklet repositories preserve embedded identities and transactional bounda
             actor,
             p._id,
             jobId,
+            { ...mutation, key: "missing-revise-fields" },
+            {
+              childRequest: {
+                ...full,
+                items: [
+                  {
+                    itemId: "item-1",
+                    input: { instruction: "Revise without fields." },
+                  },
+                ],
+                sources: [citedSource],
+              },
+              targets: ["story-v2"],
+              correction,
+            },
+          ),
+          /selected target, baseline and feedback: missing target, baseline, feedback\./,
+        );
+        await assert.rejects(
+          registerBookletWorkV2(
+            f.db,
+            actor,
+            p._id,
+            jobId,
             { ...mutation, key: "corrective-registration" },
             {
               childRequest: { ...full, sources: [citedSource] },
@@ -5725,6 +5749,15 @@ test("booklet repositories preserve embedded identities and transactional bounda
             assert.equal(
               (await f.v2.getCorrection("production-v2", paidRoot)).used,
               1,
+            );
+            const current = await f.v2.getProduction("production-v2");
+            assert.deepEqual(await f.v2.getCorrections(current, []), []);
+            assert.deepEqual(
+              await f.v2.getCorrections(current, [rootId, paidRoot]),
+              [
+                await f.v2.getCorrection("production-v2", rootId),
+                await f.v2.getCorrection("production-v2", paidRoot),
+              ],
             );
             await assert.rejects(
               f.write((m) =>

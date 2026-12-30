@@ -1,10 +1,11 @@
 import "server-only";
+import { laneOf } from "./lanes-v2";
 import { z } from "zod";
 import { fingerprint } from "../foundation/canonical";
 import { bookletConflict } from "./context";
 import { id } from "./documents";
 import type { Db } from "mongodb";
-import { exchangeRead } from "./session-db";
+import { exchangeRead, policyRowKey } from "./session-db";
 import type { AiJob } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
 
@@ -93,6 +94,21 @@ export function validateBookletSuiteV2(
       throw bookletConflict(
         "Suite child differs from the Manager workflow-tool binding.",
       );
+    // K12: each picture lane runs the same specialist as the step alone.
+    if (
+      nodes.some(
+        (node) =>
+          node.id !== `child-${role}` &&
+          laneOf(node.id).node === `child-${role}` &&
+          (node.data.type !== "tool" ||
+            node.data.provider_type !== "workflow" ||
+            node.data.provider_id !== child.providerId ||
+            node.data.tool_name !== child.toolName),
+      )
+    )
+      throw bookletConflict(
+        "A picture lane differs from the Manager's own workflow-tool binding.",
+      );
     toolIdentities.add(key);
     appIds.add(child.appId);
     workflowIds.add(child.workflowId);
@@ -154,16 +170,21 @@ export async function readBookletSuiteV2(
 
 async function readSuite(
   db: Db,
-  filter: Record<string, unknown>,
+  filter: Parameters<typeof policyRowKey>[0],
   key: string,
   managerWorkflowId: string | undefined,
 ) {
   const policies = db.collection("bookletWorkflowPolicies");
   const known = checkedSuites.get(key);
-  let row = await policies.findOne(
-    filter,
-    known ? { projection: { managerGraph: 0 } } : {},
-  );
+  // An exchange's transaction has this row already, read as it opened (`readAhead`).
+  let row = known
+    ? await exchangeRead(
+        db,
+        "bookletWorkflowPolicies",
+        policyRowKey(filter),
+        () => policies.findOne(filter, { projection: { managerGraph: 0 } }),
+      )
+    : await policies.findOne(filter);
   const checked =
     !!row &&
     !!known &&

@@ -13,6 +13,7 @@ import sharp from "sharp";
 import { readTurn } from "../../src/project/booklets/turn-contract";
 import { bookletApplication } from "../../src/lib/server/booklets/application";
 import { sha, suiteFixture } from "./booklet-test-helpers";
+import { withPictureLanes } from "./booklet-picture-lanes";
 
 /** A part store that records reads and can refuse deletes, to prove parts are released after use. */
 function spyPartStore() {
@@ -118,6 +119,19 @@ test("suite bindings match the actual Manager child-tool nodes", () => {
   assert.throws(
     () => validateBookletSuiteV2(suite, { workflowId, graph: duplicate }),
     /workflow-tool binding/,
+  );
+  // K12: a picture lane runs the same specialist as the step alone; another is refused.
+  const lanes = withPictureLanes(graph as never);
+  assert.deepEqual(
+    validateBookletSuiteV2(suite, { workflowId, graph: lanes }),
+    suite,
+  );
+  lanes.nodes.find(
+    (node) => node.id === "child-image-executor-3",
+  )!.data.provider_id = "foreign-tool";
+  assert.throws(
+    () => validateBookletSuiteV2(suite, { workflowId, graph: lanes }),
+    /picture lane differs/,
   );
   const missingProvider = {
     ...suite,

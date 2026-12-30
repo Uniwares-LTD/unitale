@@ -150,6 +150,12 @@ const exchangeRequest = z.strictObject({
     .optional(),
   expectedVersion: count.optional(),
   fence: count.optional(),
+  /** The picture lanes the Manager package has; one without them draws one by one (K12). */
+  lanes: z.number().int().min(1).max(5).optional(),
+  /** The exchange after an `again` reply, which goes on with queued pictures (K12). */
+  again: z.literal(true).optional(),
+  /** A lane's read of its own request and originals, after a `lanes-<n>` reply (K12). */
+  lane: z.number().int().min(1).max(5).optional(),
 });
 /** A decision the graph sent as its own parameter, unreadable: refused, not paused. */
 export type ExchangeRequest = z.infer<typeof exchangeRequest> & {
@@ -250,6 +256,8 @@ export type ChainLegs = {
   longest: number;
   lastStart: number | null;
   stop: boolean;
+  /** K12: the lanes' pictures this call stored, or why one could not be kept. */
+  stored?: Map<string, string | null>;
 };
 /**
  * The chain's time budget for one level of a call: `leg` records a chain start, `over`
@@ -303,6 +311,42 @@ export const exchangeBudget = { ms: 7000 };
  * at most `bytes` in all, inside the 64 KiB checkpoint.
  */
 export const pictureQueue = { items: 4, bytes: 16 * 1024 };
+/**
+ * K12: picture steps drawn or checked side by side, each in its own lane of the Manager
+ * (`child-<service>-<lane>`). `extraNodes` is what one Run may spend on lanes beyond an
+ * ordinary loop turn, so the loop stays under Dify's 500 node executions: a round of n
+ * lanes runs 4 + 4n nodes, a turn 7. A round starts only while a full one still fits
+ * (four full rounds a Run); past it, pictures go one by one.
+ */
+export const pictureLanes = { count: 5, extraNodes: 68 };
+const laneExtra = (lanes: number) => 4 * lanes - 3;
+/** Pictures one decision may send: a full round for a Manager with lanes (K12). */
+const queueItems = (lanes: number | undefined) =>
+  lanes ? pictureLanes.count : pictureQueue.items;
+/** A step running in a lane: `open` until the exchange after its round takes the results. */
+type Lane = {
+  lane: number;
+  open: boolean;
+  pending: Obj;
+  /** Its picture was not stored at the first try; it is tried once more. */
+  tried?: true;
+  /** Its picture could not be stored in this Run; the next Run tries again. */
+  kept?: true;
+};
+const lanesOf = (state: unknown): Lane[] =>
+  isObj(state) && isObj(state.lanes) && Array.isArray(state.lanes.items)
+    ? (state.lanes.items as Lane[])
+    : [];
+/** The step a call answers: the Manager's one pending step, or a lane's (K12). */
+function openStep(checkpoint: unknown, callId: string): Obj | null {
+  if (!isObj(checkpoint)) return null;
+  if (isObj(checkpoint.pending) && checkpoint.pending.callId === callId)
+    return checkpoint.pending;
+  return (
+    lanesOf(checkpoint).find((item) => item.pending.callId === callId)
+      ?.pending ?? null
+  );
+}
 /** D15: pictures discarded per booklet, after which it uses one check. */
 export const discardCap = 2;
 /**
@@ -713,6 +757,64 @@ export function bookletExchangeToolV2(deps: {
       db
         .collection("bookletProductions")
         .findOne({ _id: productionId as never, ownerId: actor.uid });
+    if (request.lane !== undefined) {
+      // K12: a lane reads its own request and originals; nothing is written.
+      const production = (await readProduction()) as Obj | null;
+      const own = lanesOf(production?.checkpoint).find(
+        (item) => item.open && item.lane === request.lane,
+      );
+      const row = own
+        ? await db.collection<WorkV2>("bookletWork").findOne(
+            { ownerId: actor.uid, productionId, callId: own.pending.callId },
+            {
+              projection: {
+                requestPayload: 1,
+                requestHash: 1,
+                status: 1,
+                runId: 1,
+              },
+            },
+          )
+        : null;
+      if (
+        !production ||
+        !own ||
+        production.stopRequested ||
+        row?.runId !== authorized._id ||
+        row?.status !== "dispatching" ||
+        row.requestHash !== own.pending.requestHash
+      )
+        return {
+          reply: pauseReply(
+            "This picture step is no longer waiting to run.",
+            "invalid_request",
+            production?.version ?? null,
+            production?.fenceCounter ?? null,
+          ),
+          images: [],
+        };
+      return finish(
+        {
+          next: "child:" + own.pending.action,
+          version: production.version,
+          fence: production.fenceCounter,
+          outcomes: [],
+          refusal: null,
+          request: JSON.stringify(row.requestPayload),
+          form: "",
+          waitForm: "",
+          reason: "",
+          code: "",
+        },
+        production,
+        outside,
+        context,
+        await setting,
+        value.executionReady,
+        new Map(),
+        undefined,
+      );
+    }
 
     // Reads before the transaction opens: the result wait, the creator's answer and the
     // guard's facts, as revision 29's context node read them at the start of a turn.
@@ -733,8 +835,15 @@ export function bookletExchangeToolV2(deps: {
       !request.decision &&
       !request.unreadable
     ) {
-      const left = (await readProduction())?.checkpoint?.pending;
-      if (
+      const checkpoint = (await readProduction())?.checkpoint;
+      const left = checkpoint?.pending;
+      // K12: the lanes of the Run before. One that never finished is shown to the Manager
+      // as a step without a result and stays in its lane.
+      const lanes = lanesOf(checkpoint);
+      if (lanes.length && !isObj(left)) {
+        request.childResult = { callId: String(lanes[0].pending.callId) };
+        request.takenUp = true;
+      } else if (
         isObj(left) &&
         typeof left.callId === "string" &&
         (guardServices as readonly string[]).includes(String(left.action))
@@ -830,23 +939,69 @@ export function bookletExchangeToolV2(deps: {
     if (request.childResult) {
       const started = await readProduction();
       if (!started) throw bookletConflict("Pause: the booklet is unavailable.");
-      const waited = await waitForResult(
-        db,
-        actor,
-        started as Obj,
-        request.childResult.callId,
-        context,
-      );
+      // K12: the lanes' results are waited for and their originals stored side by side,
+      // once per call; each result is then taken in by its own transaction.
+      const others =
+        depth === 0 &&
+        lanesOf(started.checkpoint).some(
+          (item) => item.pending.callId === request.childResult!.callId,
+        )
+          ? lanesOf(started.checkpoint).map((item) =>
+              String(item.pending.callId),
+            )
+          : [];
+      if (others.length) {
+        if (!request.takenUp)
+          await Promise.all(
+            others.map((callId) =>
+              waitForResult(db, actor, started as Obj, callId, context),
+            ),
+          );
+        const keeping = (legs.stored = new Map<string, string | null>());
+        const retaining = performance.now();
+        await Promise.all(
+          others.map(async (callId) => {
+            const { failure } = await retainPicture(
+              db,
+              actor,
+              started as Obj,
+              callId,
+              outside,
+              retained,
+            );
+            keeping.set(callId, failure);
+          }),
+        );
+        context.phase?.("retain", performance.now() - retaining);
+      }
+      const waited =
+        // The lanes were waited for once, together; a chained level does not wait again.
+        others.length || legs.stored?.has(request.childResult.callId)
+          ? others.length > 0
+          : await waitForResult(
+              db,
+              actor,
+              started as Obj,
+              request.childResult.callId,
+              context,
+            );
       // A final picture's original is stored before the transaction: storage is not transactional.
       const retaining = performance.now();
-      const stored = await retainPicture(
-        db,
-        actor,
-        started as Obj,
-        request.childResult.callId,
-        outside,
-        retained,
-      ).finally(() => context.phase?.("retain", performance.now() - retaining));
+      const stored = legs.stored?.has(request.childResult.callId)
+        ? {
+            retained: true,
+            failure: legs.stored.get(request.childResult.callId) ?? null,
+          }
+        : await retainPicture(
+            db,
+            actor,
+            started as Obj,
+            request.childResult.callId,
+            outside,
+            retained,
+          ).finally(() =>
+            context.phase?.("retain", performance.now() - retaining),
+          );
       retentionFailure = stored.failure;
       if (!waited && !stored.retained) unchanged = started as Obj;
     }
@@ -908,6 +1063,9 @@ export function bookletExchangeToolV2(deps: {
     // A rerun of this level (after a refusal or a moved production) measures its legs
     // from where the level began, not from the aborted attempt's last start.
     const legsAtEntry = { ...legs };
+    // One level per queued picture (K11) or per lane's result (K12).
+    const lastLevel =
+      queueItems(request.lanes) + (legs.stored ? pictureLanes.count : 0);
     for (let attempt = 0; ; attempt++) {
       // A retry after another write measures the question again, from the new state.
       if (attempt > 0) askBytes = null;
@@ -916,7 +1074,7 @@ export function bookletExchangeToolV2(deps: {
       // Only these actions' checks read facts beyond the production itself (commitment 5);
       // a child result can chain into a reviewer and an acceptance, which read them too.
       const needsFacts =
-        Boolean(request.childResult) ||
+        Boolean(request.childResult || request.again) ||
         actions.some((item) => factActions.includes(item.action));
       const needsEarly =
         early.size === 0 &&
@@ -1023,7 +1181,8 @@ export function bookletExchangeToolV2(deps: {
                 began,
                 retentionFailure,
                 // K11: the last level a queue of pictures may continue on.
-                lastLevel: depth >= pictureQueue.items,
+                lastLevel: depth >= lastLevel,
+                depth,
                 legs,
               },
               // A refused or moved attempt is timed too.
@@ -1038,11 +1197,7 @@ export function bookletExchangeToolV2(deps: {
             // The book page wakes at the commit, not after the reply is built (#64 R2 item 6).
             void signalBooklet(db, production._id as string);
             // One more level per picture a decision queued (K11), each inside the budget.
-            if (
-              continued(stored) &&
-              depth < 1 + pictureQueue.items &&
-              !legs.stop
-            ) {
+            if (continued(stored) && depth < 1 + lastLevel && !legs.stop) {
               // Fake finished a picture at dispatch; store its original, then go on along the chain.
               const callId = stored.request;
               // The chained exchange carries no decision: this one's was applied above.
@@ -1055,6 +1210,7 @@ export function bookletExchangeToolV2(deps: {
                   request: JSON.stringify({
                     childResult: { callId },
                     fence: stored.fence,
+                    ...(request.lanes ? { lanes: request.lanes } : {}),
                   }),
                 },
                 context,
@@ -1084,6 +1240,7 @@ export function bookletExchangeToolV2(deps: {
               await setting,
               value.executionReady,
               retained,
+              request.lanes,
             ).finally(() =>
               context.phase?.("finish", performance.now() - finishing),
             );
@@ -1126,6 +1283,8 @@ export function bookletExchangeToolV2(deps: {
       retentionFailure?: string | null;
       /** K11: a "continue" from this level is answered by the Manager, not followed. */
       lastLevel?: boolean;
+      /** How many levels this call has continued. */
+      depth?: number;
       /** The chain's legs so far in this call, across its levels. */
       legs?: ChainLegs;
     } = { prior: [], setting: Promise.resolve("fast") },
@@ -1193,6 +1352,10 @@ export function bookletExchangeToolV2(deps: {
             : []),
         ],
         work: { ownerId: actor.uid, callIds: answered ? [answered] : [] },
+        policy: {
+          orchestratorId: authorized.run!.orchestrator.id,
+          configurationRevision: authorized.run!.configurationRevision,
+        },
       });
       const s = await deps.readScope(
         bound,
@@ -1219,7 +1382,8 @@ export function bookletExchangeToolV2(deps: {
       );
       const prior = await receipts.findOne({ _id: key });
       const done = (result: Stored) => {
-        // closeExchange writes the production its saves staged; none is left unwritten.
+        // closeExchange closes the production its saves staged, and the transaction writes
+        // it at its end; none is left unwritten.
         if (exchangeProduction(bound).staged())
           throw new Error("A booklet exchange left its production unwritten.");
         return {
@@ -1340,8 +1504,34 @@ export function bookletExchangeToolV2(deps: {
       let discarded = 0;
 
       // A specialist's result, as the worker recorded it from the Run's events (R10).
+      // K12: the round that ran is over: its lanes now hold results to take in.
+      if (!sizing.depth && isObj(state.lanes))
+        state.lanes = {
+          // A pause the Run before never replied is over: this Run goes on.
+          ...(request.fence === undefined
+            ? omit(state.lanes, ["held"])
+            : state.lanes),
+          // The next Run tries again to store what the one before could not.
+          items: lanesOf(state).map((item) =>
+            omit(
+              { ...item, open: false },
+              request.fence === undefined ? ["kept", "tried"] : [],
+            ),
+          ),
+        };
+      /** The lane whose result this exchange takes in. */
+      const taken = request.childResult
+        ? lanesOf(state).find(
+            (item) => item.pending.callId === request.childResult!.callId,
+          )
+        : undefined;
       if (request.childResult) {
-        const pending = state.pending;
+        const pending = taken?.pending ?? state.pending;
+        if (taken)
+          state.lanes = {
+            ...state.lanes,
+            items: lanesOf(state).filter((item) => item !== taken),
+          };
         const row = await bound.collection<WorkV2>("bookletWork").findOne({
           ownerId: actor.uid,
           productionId: p._id,
@@ -1371,6 +1561,13 @@ export function bookletExchangeToolV2(deps: {
             saved,
           );
           outcomes.push({ action: "childResult", status: "ok", result: saved });
+          // K12: only accepted pictures start the queued ones after them.
+          if (taken && !["succeeded", "partial"].includes(row.status))
+            state = endPictures(state);
+          // One without a result yet stays in its lane: a later Run takes it in, unless the
+          // Manager reconciles it first.
+          if (taken && !["succeeded", "partial", "failed"].includes(row.status))
+            giveBack({ ...taken, open: false, kept: true });
           // The picture was drawn but lost before it was stored (its link expired), and
           // its work is now failed: pause with the cause, so Continue grants the redraw.
           if (row.status === "failed" && sizing.retentionFailure)
@@ -1568,7 +1765,7 @@ export function bookletExchangeToolV2(deps: {
           Array.isArray(childArgs.items) &&
           childArgs.items.length > 1
         ) {
-          const split = splitPictures(childArgs);
+          const split = splitPictures(childArgs, queueItems(request.lanes));
           if (typeof split === "string") {
             ({ state, refusal } = refuse(state, name, args, null, {
               rejected: split,
@@ -1740,6 +1937,16 @@ export function bookletExchangeToolV2(deps: {
           }
           const result = done.result as Obj;
           state = consumeSuccess(state, name, args, result, result);
+          // K12: a kept lane whose result is here now is taken in as any other.
+          if (result.resultAvailable === true && isObj(state.lanes))
+            state.lanes = {
+              ...state.lanes,
+              items: lanesOf(state).map((item) =>
+                item.pending.callId === result.callId
+                  ? omit(item, ["kept", "tried"])
+                  : item,
+              ),
+            };
           outcomes.push({
             action: name,
             status: "ok",
@@ -1967,17 +2174,229 @@ export function bookletExchangeToolV2(deps: {
             await afterResult(row, pending, index);
           return true;
         }
-        state = { ...state, pending };
-        reply = {
-          next: "child:" + first.action,
-          request: JSON.stringify(first.request),
-        };
+        const lane = freeLane(first.request);
+        if (lane) {
+          await park(lane, pending, first.request);
+        } else {
+          state = { ...state, pending };
+          reply = {
+            next: "child:" + first.action,
+            request: JSON.stringify(first.request),
+          };
+        }
         outcomes.push({
           action: label,
           status: "ok",
           result: { callId: dispatched.callId, status: dispatched.status },
         });
         return true;
+      }
+
+      /**
+       * K12: the lane a dispatched step runs in, or null to run it alone. A decision of
+       * several pictures opens the lanes; every step after a lane's result uses them too.
+       */
+      function freeLane(child: Obj): number | null {
+        if (
+          !request.lanes ||
+          !["image-executor", "quality-reviewer"].includes(child.service) ||
+          (!taken &&
+            !request.again &&
+            !lanesOf(state).some((item) => !item.kept) &&
+            !(child.operation === "generate" && queuedPictures()))
+        )
+          return null;
+        // Room for a full round is checked before its first lane, so a round once begun
+        // never leaves a step to run alone beside lanes the Manager would then not run.
+        const open = lanesOf(state).filter((item) => item.open).length;
+        return open < laneCount() &&
+          (open > 0 ||
+            laneNodes() + laneExtra(laneCount()) <= pictureLanes.extraNodes)
+          ? open + 1
+          : null;
+      }
+      function laneCount() {
+        return Math.min(request.lanes ?? 0, pictureLanes.count);
+      }
+      /** The node executions this Run's earlier lane rounds spent beyond a turn's. */
+      function laneNodes() {
+        return isObj(state.laneUse) && state.laneUse.runId === authorized._id
+          ? Number(state.laneUse.nodes)
+          : 0;
+      }
+      function queuedPictures() {
+        return isObj(state.pictures) && Array.isArray(state.pictures.queue)
+          ? state.pictures.queue.length
+          : 0;
+      }
+      async function park(lane: number, pending: Obj, child: Obj) {
+        // Each lane's reply is checked before the commit, as a single step's is.
+        const over = childTooLarge(
+          "child:" + pending.action,
+          JSON.stringify(child),
+          fence + 1,
+        );
+        if (over) throw new ReplyTooLarge(over);
+        // The lane is on the work row: Dify's start and failure events name only a node.
+        await bound
+          .collection<WorkV2>("bookletWork")
+          .updateOne(
+            { ownerId: actor.uid, productionId: p._id, callId: child.callId },
+            { $set: { lane } },
+          );
+        state = {
+          ...state,
+          pending: null,
+          lanes: {
+            ...(isObj(state.lanes) ? state.lanes : {}),
+            items: [...lanesOf(state), { lane, open: true, pending }],
+          },
+        };
+      }
+      /** Put a finished step whose picture is not stored back in its lane. */
+      function giveBack(lane: Lane) {
+        state = {
+          ...state,
+          pending: null,
+          lanes: { ...state.lanes, items: [...lanesOf(state), lane] },
+        };
+      }
+
+      /**
+       * K12: what follows while lanes are in use: start the queued pictures that fit, take
+       * in the next finished lane, run the round just dispatched, or go on alone. A pause
+       * or a wait is held until every lane's paid result is in; a refusal is in the
+       * checkpoint already, for the Manager's next decision.
+       */
+      async function followLanes() {
+        // A step the Run before ran alone and never finished: the Manager sees it first,
+        // as it would without lanes. The lanes keep their results until then.
+        if (
+          !taken &&
+          !refusal &&
+          reply.next === decides &&
+          isObj(state.pending) &&
+          (guardServices as readonly string[]).includes(
+            String(state.pending.action),
+          )
+        )
+          return;
+        for (;;) {
+          if (["pause", "wait"].includes(String(reply.next)) || refusal) {
+            // Nothing new is started after a stop; what was not drawn is listed.
+            state = endPictures(state);
+            if (reply.next !== decides)
+              state.lanes = {
+                ...state.lanes,
+                held: state.lanes.held ?? { reply, pending: state.pending },
+              };
+            // Later results must not hide it: the Manager reads it with its next decision.
+            if (refusal)
+              state.lanes = {
+                ...state.lanes,
+                refused: state.lanes.refused ?? {
+                  refusal,
+                  lastResult: state.lastResult ?? null,
+                },
+              };
+            state = { ...state, pending: null };
+            reply = { next: decides };
+            refusal = null;
+          }
+          if (
+            reply.next !== decides ||
+            !queuedPictures() ||
+            // A Manager without lanes that finishes another's draws one by one.
+            lanesOf(state).filter((item) => !item.kept).length >=
+              Math.max(1, laneCount())
+          )
+            break;
+          // An exchange that took in no result starts one picture whatever the time, so
+          // going round `again` always gets further.
+          const first =
+            !taken &&
+            !sizing.depth &&
+            !lanesOf(state).some((item) => !item.kept);
+          const before = queuedPictures();
+          if (overBudget() && !first) break;
+          await nextPicture(first);
+          if (queuedPictures() === before) break;
+        }
+        // A step that runs alone (no lane was free): the lanes wait for its result.
+        if (reply.next !== decides) return;
+        const open = lanesOf(state).filter((item) => item.open);
+        const left = lanesOf(state).filter((item) => !item.open && !item.kept);
+        // A round that is full runs before more results are taken in.
+        const full = open.length >= Math.max(1, laneCount());
+        if (left.length && !full && !sizing.lastLevel && !overBudget())
+          reply = { next: "continue", request: await nextLane(left) };
+        else if (open.length) {
+          state.laneUse = {
+            runId: authorized._id,
+            nodes: laneNodes() + laneExtra(open.length),
+          };
+          reply = { next: "lanes-" + open.length };
+        } else if ((left.length || queuedPictures()) && request.lanes)
+          reply = { next: "again" };
+        else if (!left.length) {
+          const { held, refused } = state.lanes;
+          const kept = lanesOf(state);
+          state = { ...state };
+          delete state.lanes;
+          if (kept.length) state.lanes = { items: kept };
+          if (isObj(held)) {
+            reply = held.reply;
+            state.pending = held.pending;
+          }
+          if (isObj(refused)) {
+            refusal = refused.refusal;
+            state.lastResult = refused.lastResult;
+          }
+        }
+      }
+      /** The lane to take in next: passing results first, so what the Manager must act on
+       * is the checkpoint's last result. */
+      async function nextLane(left: Lane[]) {
+        const ids = left.map((item) => String(item.pending.callId));
+        if (ids.length === 1) return ids[0];
+        const rows = await bound
+          .collection<WorkV2>("bookletWork")
+          .find(
+            { ownerId: actor.uid, productionId: p._id, callId: { $in: ids } },
+            { projection: { callId: 1, status: 1, resultPayload: 1 } },
+          )
+          .toArray();
+        const good = (callId: string) => {
+          const row = rows.find((entry) => entry.callId === callId);
+          return (
+            row?.status === "succeeded" &&
+            !/"disposition":"(?!pass")/.test(JSON.stringify(row.resultPayload))
+          );
+        };
+        return ids.find(good) ?? ids[0];
+      }
+      /** Why a child's reply with its originals would be over the call's limits, or null. */
+      function childTooLarge(next: string, text: string, fence: number) {
+        const references = bookletReferencesV2Schema.safeParse(
+          (safeJson(text) as Obj | undefined)?.references ?? [],
+        );
+        return overLimit(
+          {
+            ...pauseReply("", "", p.version, fence),
+            next,
+            request: text,
+            result: "",
+            view: "",
+            carry: childCarry(text, fence),
+          },
+          references.success
+            ? references.data.reduce(
+                (sum, ref) => sum + pictureBytes(ref.bytes),
+                0,
+              )
+            : 0,
+          context,
+        );
       }
 
       async function workRow(callId: string) {
@@ -2082,7 +2501,8 @@ export function bookletExchangeToolV2(deps: {
               })
             : null;
           if (!asset && sizing.retentionFailure) {
-            // Kept nowhere: pause with the cause; Continue tries to keep it again.
+            // The store refused the picture itself: pause with the cause, and leave the
+            // next Run to the Manager. Trying the same picture again would refuse again.
             reply = {
               next: "pause",
               reason:
@@ -2091,6 +2511,23 @@ export function bookletExchangeToolV2(deps: {
                 " Continue the booklet to try again.",
               code: "retention_failed",
             };
+            return;
+          }
+          if (!asset && taken) {
+            // K12: one more try in this Run, then the next Run's.
+            if (taken.tried)
+              reply = {
+                next: "pause",
+                reason:
+                  "A finished picture could not be kept. Continue the booklet to try again.",
+                code: "retention_failed",
+              };
+            legs.stored?.delete(row.callId);
+            giveBack({
+              ...taken,
+              open: false,
+              ...(taken.tried ? { kept: true } : { tried: true }),
+            });
             return;
           }
           if (!asset) {
@@ -2108,6 +2545,20 @@ export function bookletExchangeToolV2(deps: {
             reply = { next: "continue", request: row.callId };
             return;
           }
+          // K12: the Manager saved this late picture itself; it has its review or its own
+          // decision already, and a second review would be paid again.
+          if (
+            taken &&
+            (await bound.collection("bookletRevisions").findOne(
+              {
+                ownerId: actor.uid,
+                productionId: p._id,
+                "provenance.operationId": row.callId,
+              },
+              { projection: { _id: 1 } },
+            ))
+          )
+            return;
           const target = row.targetIds[0];
           await refresh();
           const kind = artifactOf(target)?.kind;
@@ -2440,21 +2891,15 @@ export function bookletExchangeToolV2(deps: {
         const cited = image ? sources.map((source) => source.revisionId) : [];
         // Sequential: `bound` is one transaction session, which takes one operation at a time.
         const attempt = (await earlierReviews([revision.contentHash])) + 1;
-        const referenceRevisions = cited.length
-          ? await bound
-              .collection<{ _id: string; assets: { assetId: string }[] }>(
-                "bookletRevisions",
-              )
-              .find(
-                {
-                  _id: { $in: cited },
-                  ownerId: actor.uid,
-                  kind: "reference",
-                },
-                { projection: { assets: 1 } },
-              )
-              .toArray()
-          : [];
+        // The save just before read these versions: they are not read again.
+        const referenceRevisions = (
+          await readImmutables<RevisionV2>(
+            bound,
+            "bookletRevisions",
+            actor.uid,
+            cited,
+          )
+        ).filter((row) => row.kind === "reference");
         const own = revision.assets.map((asset) => asset.assetId);
         const beside = cited
           .flatMap(
@@ -2793,6 +3238,8 @@ export function bookletExchangeToolV2(deps: {
             result: { callId: row.callId },
           });
         }
+        // K12: a picture that is not accepted stops the queued ones, not the other lanes.
+        if (taken && !passed) state = endPictures(state);
         if (!info) return;
         const accept = async (version: Obj) => {
           const accepted = await run(
@@ -2838,11 +3285,8 @@ export function bookletExchangeToolV2(deps: {
             ...state,
             pictures: { ...state.pictures, current: null, drawn: false },
           };
-          if (
-            Array.isArray(state.pictures.queue) &&
-            state.pictures.queue.length
-          )
-            await nextPicture();
+          // With lanes, the end of this exchange fills every free one.
+          if (queuedPictures() && !isObj(state.lanes)) await nextPicture();
         }
       }
       /**
@@ -2850,8 +3294,10 @@ export function bookletExchangeToolV2(deps: {
        * Manager's own prepare. A refusal, a pause or the time budget ends the queue, and
        * the Manager's context shows the pictures left undrawn.
        */
-      async function nextPicture() {
+      /** `first`: the exchange has done nothing else yet, so time does not stop it (K12). */
+      async function nextPicture(first = false) {
         if (refusal || reply.next !== decides) return;
+        const waiting = state.pictures;
         // A queue belongs to the Run whose decision sent it: a result taken up by a later
         // Run (after a stop, a limit or a creator's change) starts no further picture.
         if ((state.pictures as Obj).runId !== authorized._id) {
@@ -2883,7 +3329,12 @@ export function bookletExchangeToolV2(deps: {
         }
         // A queued picture is a chain start too: its leg counts before the budget check.
         leg();
-        if (overBudget()) {
+        if (overBudget() && !first) {
+          // K12: with lanes the picture goes back and waits for the next exchange.
+          if (isObj(state.lanes)) {
+            state = { ...state, pictures: waiting };
+            return;
+          }
           outcomes.push({
             action: "chain:image-executor",
             status: "skipped",
@@ -2969,7 +3420,8 @@ export function bookletExchangeToolV2(deps: {
         if (refusal || reply.next !== decides) return;
         context.phase?.("chainSteps", 1);
         leg();
-        if (child.operation !== "generate" && overBudget()) {
+        // A lane's result is taken in only inside the budget, and its check goes with it.
+        if (child.operation !== "generate" && !taken && overBudget()) {
           // Saved versions wait for the Manager, which asks for their review next turn;
           // the outcome names every version this review and its queue would have covered.
           const queued =
@@ -3025,6 +3477,7 @@ export function bookletExchangeToolV2(deps: {
         );
       }
 
+      if (isObj(state.lanes)) await followLanes();
       // K11: a queue goes on only along its own chain: a reply to the Manager, a pause,
       // a refusal, the last level of continuing or the time budget ends it, and the
       // context shows the pictures left undrawn. A "continue" past the budget is not
@@ -3032,12 +3485,15 @@ export function bookletExchangeToolV2(deps: {
       // A picture outside a queue keeps its one continue, as before K11.
       legs.stop =
         reply.next === "continue" &&
-        (sizing.lastLevel === true || (isObj(state.pictures) && overBudget()));
+        (sizing.lastLevel === true ||
+          (isObj(state.pictures) && !isObj(state.lanes) && overBudget()));
       if (
         isObj(state.pictures) &&
         (refusal !== null ||
           !(
             (reply.next ?? decides).startsWith("child:") ||
+            (reply.next ?? decides).startsWith("lanes-") ||
+            reply.next === "again" ||
             (reply.next === "continue" && !legs.stop)
           ) ||
           (!state.pictures.current &&
@@ -3179,6 +3635,8 @@ export function bookletExchangeToolV2(deps: {
     setting: ManagerModel,
     executionReady: string | undefined,
     retained: NonNullable<Scope["retained"]>,
+    /** K12: the Manager's lanes, which every next exchange is told of. */
+    lanes: number | undefined,
   ) {
     const model = managerModel(setting, stored.refusal !== null);
     const decide = stored.next === decides;
@@ -3279,7 +3737,21 @@ export function bookletExchangeToolV2(deps: {
     else if (reply.next.startsWith("child:"))
       reply.carry = childCarry(reply.request, fence);
     else if (reply.next === "ask") reply.carry = askCarry(checkpoint, fence);
-    else reply.carry = JSON.stringify({ fence });
+    else if (reply.next.startsWith("lanes-") || reply.next === "again") {
+      const [first] = lanesOf(checkpoint).filter((item) => !item.kept);
+      reply.carry = JSON.stringify({
+        ...(first
+          ? { childResult: { callId: String(first.pending.callId) } }
+          : {}),
+        ...(reply.next === "again" ? { again: true } : {}),
+        fence,
+      });
+    } else reply.carry = JSON.stringify({ fence });
+    if (lanes)
+      reply.carry = JSON.stringify({
+        ...JSON.parse(reply.carry || "{}"),
+        lanes,
+      });
     if (reply.next.startsWith("child:") && reply.request) {
       const child = JSON.parse(reply.request) as Obj;
       const references = bookletReferencesV2Schema.safeParse(
@@ -3531,12 +4003,9 @@ export function bookletExchangeToolV2(deps: {
     retained: NonNullable<Scope["retained"]>,
   ): Promise<{ retained: boolean; failure: string | null }> {
     const none = { retained: false, failure: null };
-    const pending = isObj(production.checkpoint)
-      ? production.checkpoint.pending
-      : null;
+    const pending = openStep(production.checkpoint, callId);
     if (
-      !isObj(pending) ||
-      pending.callId !== callId ||
+      !pending ||
       pending.action !== "image-executor" ||
       pending.final !== true
     )
@@ -3596,10 +4065,8 @@ export function bookletExchangeToolV2(deps: {
     callId: string,
     context: ToolContext,
   ): Promise<boolean> {
-    const pending = isObj(production.checkpoint)
-      ? production.checkpoint.pending
-      : null;
-    if (!isObj(pending) || pending.callId !== callId) return false;
+    const pending = openStep(production.checkpoint, callId);
+    if (!pending) return false;
     const read = () =>
       db.collection<WorkV2>("bookletWork").findOne(
         { ownerId: actor.uid, productionId: production._id, callId },
@@ -4015,13 +4482,27 @@ function fillStore(
       return found;
     },
     // Newest review first. A correction review's sources hold its baseline too: what it
-    // reviewed is the source with its target hash.
+    // reviewed is the source with its target hash. Subject-scoped reviews (including
+    // whole_book) name the parent subject id in coverage.targetIds (guards.ts:68-80).
     reviewed: async (ids) =>
       (await assessmentsWith(ids)).flatMap((row) => {
-        const targets = row.assessment.sources.filter((source) =>
-          (row.assessment.coverage?.targetIds ?? []).includes(
-            source.artifactId,
-          ),
+        const covered = row.assessment.coverage?.targetIds ?? [];
+        const subjects = Array.isArray(production.subjects)
+          ? (production.subjects as {
+              id: string;
+              artifacts?: { id: string }[];
+            }[])
+          : [];
+        const targets = row.assessment.sources.filter(
+          (source) =>
+            covered.includes(source.artifactId) ||
+            subjects.some(
+              (subject) =>
+                covered.includes(subject.id) &&
+                (subject.artifacts ?? []).some(
+                  (artifact) => artifact.id === source.artifactId,
+                ),
+            ),
         );
         const exact = targets.filter(
           (source) => source.contentHash === row.assessment.targetHash,
@@ -4115,19 +4596,20 @@ function endPictures(state: Obj) {
 }
 
 /**
- * K11: a prepare of up to four pictures as its first picture and the others, in order.
+ * K11: a prepare of several pictures as its first picture and the others, in order.
  * Each item names one subject and becomes a Prepare of its own under `callId.<n>`.
  */
 function splitPictures(
   args: Obj,
+  most: number,
 ): { first: Obj; shared: Obj; rest: Obj[] } | string {
   const items = (args.items as unknown[]).filter(isObj);
   if (items.length !== (args.items as unknown[]).length)
     return "Send each picture in prepare items as an object: one of them is not.";
-  if (items.length > pictureQueue.items)
+  if (items.length > most)
     return (
       "Send at most " +
-      pictureQueue.items +
+      most +
       " pictures in one prepare: send the rest in a later decision."
     );
   const targets = items.map((item) =>

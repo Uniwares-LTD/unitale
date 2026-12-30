@@ -226,6 +226,13 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   `retain_original` template and allowed action are gone; the picture rule says one prepare
   never crosses a stage lock or a creator checkpoint and what `undrawn` holds: 21,043
   characters (cap 21,050).
+- **A lost answer is asked for again (staging 2026-12-16 to 27, inside 0.6.0).** When a step
+  passed the tool time limit, Dify got an error text with no `next`, so `route` failed and the
+  whole Run ended. `route` now sends the app's `Tool execution …` text to `resend`, which changes only a
+  count: the next turn sends the same step, and the app answers it from its receipt. After ten
+  in one Run it stops as `uncertain`, and Continue goes on.
+  An error inside the tool has the same text, so it is resent too, at once; one that lasts ends as
+  that stop, no longer as a failed Run.
 - **Typed-change pauses (staging 2026-12-21, inside 0.6.0).** A staging book paused twice: a
   concept that came back `needs_input` was resent as a revise of nothing, and after a story change
   typed at the checkpoint the app refused all other work for good (see the
