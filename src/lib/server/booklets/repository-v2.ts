@@ -1272,7 +1272,7 @@ export function bookletRepositoryV2(
         // fence once for all of its actions; each action still sees the record as
         // the previous one left it. Its saves stay in the exchange's copy, each one
         // checked and versioned; the record is written once, under the version check
-        // of the version the database holds, when the exchange closes or before any
+        // of the version the database holds, at the transaction's end or before any
         // other operation on the production in its transaction.
         mutable(p, p.version, terminalMetadata);
         const before = p.version;
@@ -1281,7 +1281,7 @@ export function bookletRepositoryV2(
         exchangeProduction(db).stage(p, before, (staged, base) =>
           write(staged as ProductionV2, base, session),
         );
-        if (method === "checkpoint") await exchangeProduction(db).flush();
+        if (method === "checkpoint") await exchangeProduction(db).close();
         const result = {
           ...details,
           id: p._id,

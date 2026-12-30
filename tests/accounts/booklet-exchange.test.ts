@@ -820,6 +820,16 @@ test("booklet exchange", async (t) => {
             event.command.update === "bookletProductions"
           )
             counts.productionWrites++;
+          // The last save goes with the records that wait, in one command (#271).
+          if (event.commandName === "bulkWrite") {
+            const listOf = (value: any) => value.documents ?? value;
+            const at = listOf(event.command.nsInfo).findIndex((entry: any) =>
+              entry.ns.endsWith(".bookletProductions"),
+            );
+            counts.productionWrites += listOf(event.command.ops).filter(
+              (op: any) => op.update === at,
+            ).length;
+          }
           if (
             event.commandName === "find" &&
             event.command.find === "bookletWork"
