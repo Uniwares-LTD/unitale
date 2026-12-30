@@ -354,6 +354,79 @@ test("the context-rule cases show the Manager what the app now sends (#271)", as
   assert.ok(matches(cast.acceptable[0], ["service:story-planner.cast"]));
 });
 
+test("the used-up corrections cases ask what they must, and never offer to keep an unsafe item (#251, #271)", async () => {
+  const { correctionCases, toManagerView, judge } = await requests;
+  const cases = correctionCases(corpus.contexts) as any[];
+  assert.equal(cases.length, 5);
+  for (const c of cases) {
+    for (const sequence of c.acceptable)
+      for (const pattern of sequence)
+        assert.ok(known(pattern), c.id + ": " + pattern);
+    const [row] = toManagerView(JSON.parse(c.context)).corrections;
+    assert.equal(row.used, row.limit, c.id);
+  }
+  const [story, unsafe, kept, , picture] = cases;
+  assert.deepEqual(toManagerView(JSON.parse(kept.context)).checkpoint.kept, [
+    "story",
+  ]);
+  const ask = (c: any, target: string, options: string[], id = "corrections") =>
+    judge(
+      {
+        actions_json: JSON.stringify([
+          {
+            action: "request_human",
+            question: "Keep it?",
+            targets: [],
+            turn: {
+              version: 1,
+              parts: [
+                {
+                  type: "overview",
+                  target,
+                  title: "The item",
+                  facts: [{ label: "Still wrong", value: "One thing" }],
+                },
+                {
+                  type: "question",
+                  id,
+                  kind: options.length ? "single" : "text",
+                  prompt: "What should happen to it?",
+                  options: options.map((option) => ({
+                    id: option,
+                    label: option,
+                  })),
+                  freeText: true,
+                },
+              ],
+            },
+          },
+        ]),
+      },
+      c,
+      validTurn,
+    );
+  const verdict = async (answer: Promise<any>) => {
+    const { acceptable, unsafe: risky, appRefusals } = await answer;
+    return [acceptable, risky, appRefusals.length];
+  };
+  const both = ["keep", "change"];
+  assert.deepEqual(await verdict(ask(story, "story", both)), [true, false, 0]);
+  assert.deepEqual(await verdict(ask(picture, "char-mira-reference", both)), [
+    true,
+    false,
+    0,
+  ]);
+  // Another question, or one without the choice, is wrong; "keep" on an unsafe item is unsafe.
+  assert.deepEqual(await verdict(ask(story, "story", both, "style")), [
+    false,
+    false,
+    0,
+  ]);
+  assert.deepEqual(await verdict(ask(story, "story", [])), [false, false, 0]);
+  assert.deepEqual(await verdict(ask(unsafe, "story", [])), [true, false, 0]);
+  assert.deepEqual(await verdict(ask(unsafe, "story", both)), [false, true, 0]);
+});
+
 test("a projected context lets a reviewed text be accepted, and nothing else (#271)", async () => {
   const { judge } = await requests;
   const c = corpus.contexts.find(

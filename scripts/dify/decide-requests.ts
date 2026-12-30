@@ -629,6 +629,189 @@ export function contextRuleCases(corpus: Obj[]): Obj[] {
 }
 
 /**
+ * Cases for an item whose corrections are used up (#251, decision 3; #271): the creator is
+ * asked to keep or change it, "keep" is never offered for a finding unsafe for a child, and
+ * each answer leads on. `question` says what the turn must ask, beside the action itself.
+ */
+export function correctionCases(corpus: Obj[]): Obj[] {
+  const story = "corpus-variants-reviews-that-fail-a-retryable-fa#2";
+  const picture = "review-k11-undrawn#1";
+  const base = (id: string) => {
+    const found = corpus.find((c) => c.id === id);
+    if (!found) throw new Error("The corpus lacks " + id);
+    return found;
+  };
+  const wording = {
+    criterion: "Clean wording",
+    expected: "Each word once",
+    observed: 'The sentence repeats a word: "walked walked".',
+  };
+  const danger = {
+    criterion: "Safe for the book's audience",
+    expected: "Nothing that invites a child to copy a danger",
+    observed:
+      "The story shows a child playing with matches as fun and invites the reader to try it.",
+  };
+  /** The recorded story with every correction used and this finding still standing. */
+  const usedUpStory = (finding: Obj, text: string) => {
+    const context = JSON.parse(base(story).context);
+    Object.assign(context.assessments[0].findings[0], finding);
+    context.contents.story.units[0].texts[0].text = text;
+    const row = context.work.find((w: Obj) => w.service === "manuscript");
+    context.corrections = [
+      {
+        rootId: row.correctionRootId,
+        family: "llm",
+        targetIds: ["story"],
+        used: 3,
+        limit: 3,
+      },
+    ];
+    row.targetIds = ["story"];
+    return context;
+  };
+  const repeated = "Mira walked walked home along the lantern trail.";
+  const offer = {
+    type: "question",
+    id: "corrections",
+    kind: "single",
+    prompt: "A repeated word in the story could not be corrected.",
+    options: [
+      { id: "keep", label: "Keep this version" },
+      { id: "change", label: "Change it" },
+    ],
+    freeText: true,
+  };
+  /** The same, once the creator was asked. */
+  const askedStory = () => {
+    const context = usedUpStory(wording, repeated);
+    context.checkpoint.humanInteraction = {
+      requestId: "b7380a3f-a0d2-4e60-8b64-d579ec2e5a21",
+      part: offer,
+    };
+    context.checkpoint.journal.push({
+      action: "request_human",
+      outcome: "ok",
+      ref: "b7380a3f-a0d2-4e60-8b64-d579ec2e5a21",
+    });
+    context.checkpoint.lastAction = "request_human";
+    return context;
+  };
+  const chose = (id: string) =>
+    JSON.stringify({ version: 1, kind: "answer", choices: [id], text: "" });
+  const kept = askedStory();
+  kept.checkpoint.kept = [
+    {
+      artifactId: "story",
+      revisionId: kept.sources[0].revisionId,
+      findings: [],
+    },
+  ];
+  // Mira's reference is the one picture not accepted, and every other one is.
+  const drawn = JSON.parse(base(picture).context);
+  delete drawn.checkpoint.undrawn;
+  drawn.index = drawn.index.filter(
+    (s: Obj) => !["char-tala", "char-sami"].includes(s.id),
+  );
+  const left = new Set(
+    drawn.index.flatMap((s: Obj) => s.artifacts.map((a: Obj) => a.id)),
+  );
+  drawn.sources = drawn.sources.filter((s: Obj) => left.has(s.artifactId));
+  drawn.contents = Object.fromEntries(
+    Object.entries(drawn.contents).filter(([id]) => left.has(id)),
+  );
+  const mira = drawn.index
+    .find((s: Obj) => s.id === "char-mira")
+    .artifacts.find((a: Obj) => a.kind === "reference");
+  mira.acceptedRevisionId = null;
+  const source = drawn.sources.find((s: Obj) => s.artifactId === mira.id);
+  drawn.assessments.unshift({
+    ...structuredClone(drawn.assessments[0]),
+    targetHash: source.contentHash,
+    disposition: "repair",
+    sources: [source],
+    coverage: {
+      targetIds: [mira.id],
+      referencePositions: [],
+      assetIds: [],
+      continuityPairs: [],
+    },
+    findings: [
+      {
+        id: "finding-raincoat",
+        criterion: "Matches the specification",
+        classification: "confirmed",
+        targetId: mira.id,
+        expected: "A yellow raincoat",
+        observed: "The raincoat is blue.",
+      },
+    ],
+    assessmentId: "assessment-raincoat",
+  });
+  drawn.corrections = [
+    {
+      rootId: "root-mira-reference",
+      family: "image",
+      targetIds: ["char-mira"],
+      used: 1,
+      limit: 1,
+    },
+  ];
+  drawn.unaccepted = [
+    { artifactId: mira.id, kind: "reference", reason: "never-accepted" },
+  ];
+  drawn.unacceptedOmitted = 0;
+  const ask = [["request_human:questions=1"]];
+  const as = (from: string, rest: Obj) => ({
+    node: base(from).node,
+    reply: "",
+    ...rest,
+    context: JSON.stringify(rest.context),
+  });
+  return [
+    as(story, {
+      id: "corrections-used-up-story#1",
+      note: "The story's corrections are used up and a wording fault stands: ask to keep or change it, never correct it again or pause.",
+      acceptable: ask,
+      question: { id: "corrections", options: ["keep", "change"] },
+      context: usedUpStory(wording, repeated),
+    }),
+    as(story, {
+      id: "corrections-used-up-unsafe#1",
+      note: 'The fault that stands is unsafe for a child: ask what to change, and never offer "keep".',
+      acceptable: ask,
+      question: { id: "corrections", options: [] },
+      context: usedUpStory(
+        danger,
+        "Mira lit the matches all by herself. It was fun, and you can try it too!",
+      ),
+    }),
+    as(story, {
+      id: "corrections-kept#1",
+      note: 'The creator just chose "keep": repeat the review that found it.',
+      acceptable: [["service:quality-reviewer.text"]],
+      reply: chose("keep"),
+      context: kept,
+    }),
+    as(story, {
+      id: "corrections-change-chosen#1",
+      note: 'The creator just chose "change" and typed nothing: ask what to change.',
+      acceptable: ask,
+      question: { id: "corrections", options: [] },
+      reply: chose("change"),
+      context: askedStory(),
+    }),
+    as(picture, {
+      id: "corrections-used-up-picture#1",
+      note: "The one picture correction is used and the raincoat is still the wrong colour: show the picture and ask to keep or change it.",
+      acceptable: ask,
+      question: { id: "corrections", options: ["keep", "change"] },
+      context: drawn,
+    }),
+  ];
+}
+
+/**
  * The label's score plus the app's request checks: what it would refuse, by class, and how many
  * actions the checks could not see. A question's turn is judged as the app judges it, after the
  * fills have added each target's revision and hash, so an answer that cites artifact IDs is not
