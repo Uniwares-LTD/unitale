@@ -254,16 +254,11 @@ test("booklet fault simulator", async (t) => {
         );
         assert.deepEqual([...new Set(leaks)], []);
       },
-      "#421: the writer is sent the subject's label, which keeps the old name for good",
     );
-    await journey(
-      "combo: Book details shows the new name",
-      async () => {
-        const { subjects } = await combo();
-        assert.equal(subjects.find((s) => s.id === "friend")?.label, "Maya");
-      },
-      "#421: a subject's label can never change after it is indexed (staging, 27 December: Biscuit)",
-    );
+    await journey("combo: Book details shows the new name", async () => {
+      const { subjects } = await combo();
+      assert.equal(subjects.find((s) => s.id === "friend")?.label, "Maya");
+    });
 
     for (const [size, characters, places] of [
       ["4 characters and 3 places", 4, 3],
@@ -672,7 +667,6 @@ test("booklet fault simulator", async (t) => {
         assert.ok(sent <= 9, sent + " paid decisions and nothing saved");
         assert.match(run.view.text, /made no progress/);
       },
-      "#423: an unreadable answer is counted, but the stop after 8 steps without progress is never checked",
     );
     // Staging, 16 to 27 December: the 7 Runs we have logs of ended this way, after 6 slow steps and 1 error.
     for (const lost of ["done", "running", "unsaved"] as const)
