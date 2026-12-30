@@ -119,6 +119,10 @@ export function simulator(
         return value === c.value;
       case "is not":
         return value !== c.value;
+      case "start with":
+        return String(value).startsWith(c.value);
+      case "<":
+        return (value as number) < Number(c.value);
       case "not empty":
         return (
           value !== "" &&
@@ -207,6 +211,10 @@ export function simulator(
           const variable = loop.loop_variables.find(
             (v: any) => v.label === name,
           );
+          if (variable?.var_type === "number" && item.operation === "+=") {
+            (pool.get(loopId)![name] as number) += item.value;
+            continue;
+          }
           if (!variable || item.operation !== "over-write")
             throw new Error(
               "Unsupported assignment " + item.variable_selector.join("."),
@@ -235,7 +243,8 @@ export function simulator(
           });
           pool.set(id, {
             ...(result.structured ?? {}),
-            text: result.text ?? JSON.stringify(result.structured ?? {}),
+            // Dify leaves the text empty beside structured content (staging, 1,632 answers).
+            text: result.text ?? "",
             files: result.files ?? [],
             json: [result.structured ?? {}],
           });

@@ -1042,11 +1042,7 @@ export function createBookletMcpToolsV2(
           ),
         ];
         const correctionFacts = bounded(
-          await Promise.all(
-            correctionRoots.map((root) =>
-              repo.getCorrection(s.production._id, root),
-            ),
-          ),
+          await repo.getCorrections(s.production, correctionRoots),
           16,
         );
         lap("corrections");
