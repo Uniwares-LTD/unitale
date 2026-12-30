@@ -547,15 +547,30 @@ workflow:
           selected: false
           code_language: python3
           code: |
-            import json
-            def main(request):
+            import json, re
+            def refusal(error):
+                # An answer with one of these HTTP codes made nothing. A timeout, 408, 409 or 5xx proves nothing.
+                text = error if isinstance(error, str) else ""
+                code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
+                if not code and "Incorrect model credentials provided" not in text:
+                    return None
+                name = re.search(r"['\"]code['\"]: ['\"]([a-z0-9_]{1,60})['\"]", text)
+                detail = "HTTP " + code.group(1) if code else "credentials"
+                return "The AI provider refused this request and made nothing (" + detail + (", " + name.group(1) if name else "") + ")."
+            def main(request, error=None):
                 r = json.loads(request)
-                return {"result": json.dumps({"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": r["operation"], "status": "unknown", "items": [{"itemId": i["itemId"], "status": "unknown", "proposals": [], "limitations": ["Execution/result uncertain; reconcile before replay"]} for i in r["items"]]})}
+                refused = refusal(error)
+                status = "failed" if refused else "unknown"
+                return {"result": json.dumps({"contractVersion": 2, "invocationId": r["invocationId"], "callId": r["callId"], "service": r["service"], "operation": r["operation"], "status": status, "items": [{"itemId": i["itemId"], "status": status, "proposals": [], "limitations": [refused or "Execution/result uncertain; reconcile before replay"]} for i in r["items"]]})}
           variables:
             - variable: request
               value_selector:
                 - validate
                 - request
+            - variable: error
+              value_selector:
+                - create
+                - error_message
           outputs:
             result:
               type: string

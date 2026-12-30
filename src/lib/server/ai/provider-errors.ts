@@ -44,3 +44,21 @@ export function workflowFailure(error: unknown): string {
     return "A workflow step timed out in Dify. Check its dependencies before starting another attempt.";
   return "The workflow failed in Dify. Check the execution details in Dify for more information.";
 }
+
+/**
+ * A model provider's own answer that it refused the call, so nothing was made and no
+ * result can arrive later: no credit, rate limit, credentials or a rejected request.
+ * A timeout, 408, 409 or 5xx proves nothing and gives null. Returns fixed text with the
+ * status and the provider's short code only. The specialists' `refusal` in the workflow
+ * package applies the same rule.
+ */
+export function providerRefusal(error: unknown): string | null {
+  const text = typeof error === "string" ? error : "";
+  const status = /\bError code: (400|401|403|404|413|422|429)\b/.exec(text);
+  if (!status && !text.includes("Incorrect model credentials provided"))
+    return null;
+  const code = /['"]code['"]: ['"]([a-z0-9_]{1,60})['"]/.exec(text);
+  return `The AI provider refused this request and made nothing (${
+    status ? "HTTP " + status[1] : "credentials"
+  }${code ? ", " + code[1] : ""}).`;
+}

@@ -697,6 +697,7 @@ test("the Quality Reviewer's graph: one check runs today's path; two run the pic
     sent: string,
     dispositions: Record<string, string>,
     fail: string[] = [],
+    reason = "model failed",
   ) {
     const asked: { node: string; items: string[]; system: string }[] = [];
     const sim = simulator(
@@ -713,7 +714,7 @@ test("the Quality Reviewer's graph: one check runs today's path; two run the pic
           items: r.items.map((i: any) => i.itemId),
           system: n.messages[0].text,
         });
-        if (fail.includes(n.id)) throw new Error("model failed");
+        if (fail.includes(n.id)) throw new Error(reason);
         return {
           items: r.items.map((i: any) => verdict(i, dispositions[i.itemId])),
         };
@@ -780,6 +781,23 @@ test("the Quality Reviewer's graph: one check runs today's path; two run the pic
     lost.trace.includes("unknown-asked") && lost.trace.includes("pack-picture"),
   );
   assert.equal(lost.result.status, "unknown");
+  // A check the provider refused made nothing: it is failed, so the book is not held (#251).
+  const noCredit =
+    "[openai] Rate Limit Error, Error code: 429 - {'error': {'type': 'insufficient_quota', 'code': 'insufficient_quota'}}";
+  const refused = await review(request(1), {}, ["assess"], noCredit);
+  assert.equal(refused.result.status, "failed");
+  assert.deepEqual(refused.result.items[0].limitations, [
+    "The AI provider refused this request and made nothing (HTTP 429, insufficient_quota).",
+  ]);
+  const both = ["assess-asked", "assess-picture"];
+  assert.equal(
+    (await review(request(2), {}, both, noCredit)).result.status,
+    "failed",
+  );
+  assert.equal(
+    (await review(request(2), {}, both, "Request timed out.")).result.status,
+    "unknown",
+  );
   // A two-check request must be an image review of the picture, then of its exact request.
   const broken = JSON.parse(request(2));
   broken.items.reverse();

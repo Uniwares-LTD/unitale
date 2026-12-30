@@ -9,6 +9,7 @@ import test from "node:test";
 import { parse } from "yaml";
 import { managerRev29Path } from "./guard-compare";
 import { parseResult } from "../../src/lib/contracts/runs";
+import { providerRefusal } from "../../src/lib/server/ai/provider-errors";
 import { inspectDifyWorkflow } from "../../src/lib/server/runs/dify-capabilities";
 import { humanRequestInputV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import {
@@ -1514,6 +1515,101 @@ test("partial image outputs retain individual identities; lost results remain un
     ).status,
     "unknown",
   );
+});
+
+test("a specialist reports a call the provider refused as failed, and any other lost call as unknown (#251)", () => {
+  const cases = [
+    "[openai] Rate Limit Error, Error code: 429 - {'error': {'message': 'You exceeded your current quota', 'type': 'insufficient_quota', 'param': None, 'code': 'insufficient_quota'}}",
+    "Failed to generate image: Error code: 400 - {'error': {'code': 'moderation_blocked'}}",
+    "[openai] Incorrect model credentials provided, please check and try again. ",
+    "Error code: 500 - {'error': {'code': 'server_error'}}",
+    "Error code: 408 - timeout",
+    "Error code: 4290",
+    "Request timed out.",
+    "",
+    null,
+  ];
+  const nodes = Object.keys(apps).flatMap((role) =>
+    apps[role].workflow.graph.nodes
+      .filter(
+        (n: any) =>
+          role !== "manager" && /^def refusal/m.test(n.data.code ?? ""),
+      )
+      .map((n: any) => [role, n] as const),
+  );
+  // Every node behind a failed model or picture call, and both picture results.
+  assert.deepEqual(nodes.map(([role, n]) => role + "/" + n.id).sort(), [
+    "art-director/unknown",
+    "image-executor/edit-result",
+    "image-executor/edit-unknown",
+    "image-executor/generate-result",
+    "image-executor/generate-unknown",
+    "manuscript/unknown",
+    "page-composer/unknown",
+    "quality-reviewer/unknown",
+    "quality-reviewer/unknown-asked",
+    "quality-reviewer/unknown-picture",
+    "story-planner/unknown",
+  ]);
+  // One rule: every node holds the same function, and the app's own copy agrees with it.
+  const rule = (n: any) =>
+    /def refusal[\s\S]*?(?=\ndef main)/.exec(n.data.code)![0];
+  assert.equal(new Set(nodes.map(([, n]) => rule(n))).size, 1);
+  const request = {
+    ...imageRequest(),
+    operation: "generate",
+    items: [
+      { itemId: "item-1", input: { prepared: { settings: { count: 1 } } } },
+    ],
+  };
+  for (const text of cases) {
+    const reason = providerRefusal(text);
+    for (const [id, name] of [
+      ["generate-unknown", "error"],
+      ["generate-result", "text"],
+    ]) {
+      const result = JSON.parse(
+        run("image-executor", id, {
+          request: JSON.stringify(request),
+          [name]: text,
+        }).result,
+      );
+      assert.equal(result.status, reason ? "failed" : "unknown", String(text));
+      assert.equal(result.items[0].status, result.status);
+      if (reason) assert.deepEqual(result.items[0].limitations, [reason]);
+    }
+  }
+  assert.deepEqual(cases.map(providerRefusal).map(Boolean), [
+    ...[true, true, true],
+    ...[false, false, false, false, false, false],
+  ]);
+  // A picture that arrived is never a refusal, whatever the text says.
+  assert.equal(
+    JSON.parse(
+      run("image-executor", "generate-result", {
+        request: JSON.stringify(request),
+        files: [{ id: "original-1" }],
+        text: cases[0],
+      }).result,
+    ).status,
+    "succeeded",
+  );
+  // Each node reads the failed node's own error.
+  for (const [role, n] of nodes) {
+    const picture = n.id.endsWith("-result");
+    const source = n.data.variables.find(
+      (v: any) => v.variable === (picture ? "text" : "error"),
+    ).value_selector;
+    const failing = apps[role].workflow.graph.edges.find(
+      (e: any) =>
+        e.target === n.id &&
+        (picture ? e.source === source[0] : e.sourceHandle === "fail-branch"),
+    );
+    assert.deepEqual(source, [
+      failing.source,
+      picture ? "text" : "error_message",
+    ]);
+  }
 });
 
 test("Prepare rejects unselected specification, altered lettering and wrong original canvas", () => {

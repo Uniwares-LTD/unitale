@@ -38,6 +38,11 @@ bodies remain ineligible. Work DTOs expose the timestamp/consuming call without 
 authorization key. The JSON example notes this optional field and the
 complete Mermaid includes it; the regenerated core Mermaid's abbreviated fields are unchanged.
 
+A Manager turn or specialist call that the model provider refused (no credit, rate limit,
+credentials or a rejected request) is `failed` with a fixed `failureReason`, since nothing was
+made; a timeout or server error stays `unknown`. No field changed, so the JSON example and
+both diagrams are unaffected.
+
 Failed work may carry `failureReason`: at most 300 characters, redacted, set by the
 native observer when a specialist step ended without a result, or by worker readback when
 the dispatch's Run ended without starting it (#64). Context and
