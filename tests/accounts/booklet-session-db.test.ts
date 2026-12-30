@@ -9,7 +9,9 @@ import {
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import {
   exchangeProduction,
+  exchangeRead,
   exchangeTransaction,
+  policyRowKey,
   readAhead,
 } from "../../src/lib/server/booklets/session-db";
 import {
@@ -126,6 +128,69 @@ test("the rows an exchange needs by id arrive in one command, and each read stil
     }),
   );
   assert.deepEqual(commands, ["aggregate"]);
+});
+
+test("the Run's registration arrives with them, for its own profile and without its graph", async () => {
+  const policy = {
+    profileId: "fixture",
+    profileRevision: 1,
+    orchestratorId: "manager",
+    configurationRevision: 3,
+  };
+  const stored = (more: object) => ({
+    ...policy,
+    suite: "suite",
+    managerGraph: { nodes: ["large"] },
+    ...more,
+  });
+  await db
+    .collection("bookletWorkflowPolicies")
+    .insertMany([
+      stored({ profileRevision: 2, suite: "other" }),
+      stored({ orchestratorId: "another", suite: "other" }),
+      stored({}),
+    ]);
+  await rows("bookletProductions").updateOne(
+    { _id: "p" },
+    {
+      $set: {
+        creativeConfigSnapshot: {
+          executionProfileId: "fixture",
+          executionProfileRevision: 1,
+        },
+      },
+    },
+  );
+  const read = (bound: Db, filter: typeof policy) =>
+    exchangeRead(bound, "bookletWorkflowPolicies", policyRowKey(filter), () =>
+      bound.collection("bookletWorkflowPolicies").findOne(filter),
+    );
+  const commands = await during(() =>
+    exchangeTransaction(db, async (bound) => {
+      await readAhead(bound, {
+        ...ahead,
+        policy: { orchestratorId: "manager", configurationRevision: 3 },
+      });
+      const row = await read(bound, policy);
+      assert.equal(row!.suite, "suite");
+      assert.ok(!("managerGraph" in row!));
+      // Another registration is asked of the database.
+      const other = await read(bound, { ...policy, profileRevision: 2 });
+      assert.equal(other!.suite, "other");
+    }),
+  );
+  assert.deepEqual(commands, ["aggregate", "find"]);
+  // None for this Run: nothing is asked again, and nothing is found.
+  await exchangeTransaction(db, async (bound) => {
+    await readAhead(bound, {
+      ...ahead,
+      policy: { orchestratorId: "manager", configurationRevision: 4 },
+    });
+    assert.equal(
+      await read(bound, { ...policy, configurationRevision: 4 }),
+      null,
+    );
+  });
 });
 
 test("a filter that cannot be checked in the app is asked of the database", async () => {

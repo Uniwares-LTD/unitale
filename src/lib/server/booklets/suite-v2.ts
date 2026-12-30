@@ -4,7 +4,7 @@ import { fingerprint } from "../foundation/canonical";
 import { bookletConflict } from "./context";
 import { id } from "./documents";
 import type { Db } from "mongodb";
-import { exchangeRead } from "./session-db";
+import { exchangeRead, policyRowKey } from "./session-db";
 import type { AiJob } from "../ai/jobs";
 import type { ProductionV2 } from "./documents-v2";
 
@@ -154,16 +154,21 @@ export async function readBookletSuiteV2(
 
 async function readSuite(
   db: Db,
-  filter: Record<string, unknown>,
+  filter: Parameters<typeof policyRowKey>[0],
   key: string,
   managerWorkflowId: string | undefined,
 ) {
   const policies = db.collection("bookletWorkflowPolicies");
   const known = checkedSuites.get(key);
-  let row = await policies.findOne(
-    filter,
-    known ? { projection: { managerGraph: 0 } } : {},
-  );
+  // An exchange's transaction has this row already, read as it opened (`readAhead`).
+  let row = known
+    ? await exchangeRead(
+        db,
+        "bookletWorkflowPolicies",
+        policyRowKey(filter),
+        () => policies.findOne(filter, { projection: { managerGraph: 0 } }),
+      )
+    : await policies.findOne(filter);
   const checked =
     !!row &&
     !!known &&

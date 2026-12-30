@@ -436,7 +436,24 @@ export type Ahead = {
   productionId: string;
   rows: { collection: string; id: string }[];
   work: { ownerId: string; callIds: string[] };
+  /** The Run's workflow registration for the production's profile (`policyRowKey`). */
+  policy?: { orchestratorId: string; configurationRevision: number };
 };
+
+/** One workflow registration without its Manager graph, as an attempt remembers it. */
+export const policyRowKey = (filter: {
+  profileId: unknown;
+  profileRevision: unknown;
+  orchestratorId: unknown;
+  configurationRevision: unknown;
+}) =>
+  "row " +
+  JSON.stringify([
+    filter.profileId,
+    filter.profileRevision,
+    filter.orchestratorId,
+    filter.configurationRevision,
+  ]);
 
 /**
  * Read the rows a transaction is known to need in one command, before anything asks for
@@ -490,6 +507,32 @@ export async function readAhead(db: Db, ahead: Ahead) {
             },
           ]
         : []),
+      ...(ahead.policy
+        ? [
+            {
+              $lookup: {
+                from: "bookletWorkflowPolicies",
+                localField:
+                  "production.creativeConfigSnapshot.executionProfileId",
+                foreignField: "profileId",
+                let: {
+                  revision:
+                    "$production.creativeConfigSnapshot.executionProfileRevision",
+                },
+                pipeline: [
+                  {
+                    $match: {
+                      ...ahead.policy,
+                      $expr: { $eq: ["$profileRevision", "$$revision"] },
+                    },
+                  },
+                  { $project: { managerGraph: 0 } },
+                ],
+                as: "policy",
+              },
+            },
+          ]
+        : []),
     ])
     .toArray();
   // No such production: the reads that follow say so, each with its own refusal.
@@ -501,6 +544,19 @@ export async function readAhead(db: Db, ahead: Ahead) {
     rowsOf(state, collection).set(id, found["row" + n][0] ?? null),
   );
   for (const row of found.work ?? []) rememberInserted(state.work, row);
+  if (ahead.policy) {
+    const profile = found.production.creativeConfigSnapshot;
+    rememberExchangeRead(
+      db,
+      "bookletWorkflowPolicies",
+      policyRowKey({
+        profileId: profile?.executionProfileId,
+        profileRevision: profile?.executionProfileRevision,
+        ...ahead.policy,
+      }),
+      found.policy[0] ?? null,
+    );
+  }
 }
 
 /**

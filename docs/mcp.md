@@ -1150,7 +1150,8 @@ a time, so each one waits for a whole trip to the database. On staging the trans
 - reads the rows it knows it needs by id in one `$lookup` command when its transaction
   opens (`readAhead` in `session-db.ts`), and answers a later `findOne` that names one of
   them from that row, after checking the rest of its filter on it. A filter it cannot
-  check is asked of the database;
+  check is asked of the database. The Run's workflow registration comes in the same
+  command, without its Manager graph, for the suite check (`readBookletSuiteV2`);
 - sends the records it only adds (revisions, assessments, acceptances, call origins and
   its receipt) in one `bulkWrite` before the commit, or before anything reads those
   collections (`exchangeTransaction`). This needs MongoDB 8.0. The production's last save

@@ -1193,6 +1193,10 @@ export function bookletExchangeToolV2(deps: {
             : []),
         ],
         work: { ownerId: actor.uid, callIds: answered ? [answered] : [] },
+        policy: {
+          orchestratorId: authorized.run!.orchestrator.id,
+          configurationRevision: authorized.run!.configurationRevision,
+        },
       });
       const s = await deps.readScope(
         bound,
