@@ -3896,8 +3896,17 @@ export function bookletExchangeToolV2(deps: {
               ? { ...owner, callId: work }
               : {
                   ...owner,
-                  // The Manager's own reasoning rows are never the work it was saving.
-                  service: { $ne: "manager" },
+                  // Manager reasoning rows are never saved work. Skip quality-reviewer
+                  // unless record_assessment itself was refused: reviews live in
+                  // bookletAssessments (not bookletRevisions), so saved below cannot detect
+                  // them and they showed up as misleading standIns after unrelated refusals (#271).
+                  service: {
+                    $nin: ["record_assessment", "record_acceptance"].includes(
+                      String(last.action ?? ""),
+                    )
+                      ? ["manager"]
+                      : ["manager", "quality-reviewer"],
+                  },
                   status: "succeeded",
                   resultPayload: { $exists: true },
                 },

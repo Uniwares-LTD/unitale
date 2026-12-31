@@ -7292,11 +7292,7 @@ test("booklet exchange", async (t) => {
         assert.equal(first.refusal?.action, "service", brief(first));
         assert.match(first.refusal.reason, /no target \(book manuscript\)/);
         // Already-saved unrelated work must not appear as standIn latest after a refusal (#271).
-        const latestAfterRefusal = JSON.parse(first.context).latest;
-        assert.ok(
-          latestAfterRefusal === null || latestAfterRefusal?.saved !== true,
-          `Expected no already-saved standIn latest after refusal, got ${JSON.stringify(latestAfterRefusal)}`,
-        );
+        assert.equal(JSON.parse(first.context).latest, null);
         // Refused before it is registered, so it is recorded under the service.
         assert.equal(
           (await production()).checkpoint.refusals.at(-1).action,
