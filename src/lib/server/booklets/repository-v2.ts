@@ -2087,18 +2087,28 @@ export function bookletRepositoryV2(
                     ? (() => {
                         if (previous.service === "quality-reviewer")
                           return `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`;
-                        const accepted = p.subjects
-                          .flatMap((s) => s.artifacts)
-                          .filter(
-                            (a) =>
-                              value.targetIds.includes(a.id) &&
-                              a.acceptedRevisionId !== null &&
-                              a.acceptedRevisionId === a.currentRevisionId,
+                        if (previous.status === "partial")
+                          return `Do not repeat this whole request: it already ran as ${previous.callId} (partial) and has unfinished items. Send new work for only the unfinished targets instead of repeating ${previous.callId}.`;
+                        const artifacts = p.subjects.flatMap(
+                          (s) => s.artifacts,
+                        );
+                        const accepted: string[] = [];
+                        const pending: string[] = [];
+                        for (const id of value.targetIds) {
+                          const art = artifacts.find((a) => a.id === id);
+                          if (
+                            art &&
+                            art.acceptedRevisionId !== null &&
+                            art.acceptedRevisionId === art.currentRevisionId
                           )
-                          .map((a) => a.id);
-                        return accepted.length
-                          ? `Do not repeat this request: this exact work already ran as ${previous.callId} (${previous.status}), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has" : "have"} an accepted current version. Move on to the next open step in context; latest may show a different work.`
-                          : `Do not repeat this request: this exact work already ran as ${previous.callId} (${previous.status}). Move on to the next open step in context; latest may show a different work.`;
+                            accepted.push(id);
+                          else pending.push(id);
+                        }
+                        if (accepted.length && !pending.length)
+                          return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"}. Move on to the next open step in context.`;
+                        if (accepted.length && pending.length)
+                          return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded). Accepted: ${accepted.join(", ")}. Still awaiting review or acceptance: ${pending.join(", ")}. Handle the pending target(s) instead of repeating this request.`;
+                        return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded)${pending.length ? ` for ${pending.join(", ")}, which ${pending.length === 1 ? "is" : "are"} not yet accepted` : ""}. Move to review or acceptance for that work instead of repeating this request.`;
                       })()
                     : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );

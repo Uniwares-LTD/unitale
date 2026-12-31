@@ -5226,7 +5226,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             evidenceIds: ["prep-done"],
           }),
         );
-        // Before acceptance: warns not to repeat and notes latest may differ; no read_document hint.
+        // Before acceptance: warns not to repeat and names pending target; no "move on" or read_document.
         await assert.rejects(
           f.write((m) =>
             f.v2.registerWork("production-v2", {
@@ -5239,9 +5239,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\)\. Move on to the next open step in context; latest may show a different work\./,
+              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\) for story-v2, which is not yet accepted\. Move to review or acceptance for that work instead of repeating this request\./,
             );
-            assert.doesNotMatch(msg, /read_document/);
+            assert.doesNotMatch(msg, /read_document|Move on/);
             return true;
           },
         );
@@ -5270,9 +5270,53 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version\. Move on to the next open step in context; latest may show a different work\./,
+              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version\. Move on to the next open step in context\./,
             );
             assert.doesNotMatch(msg, /read_document/);
+            return true;
+          },
+        );
+        // Partial work: warns not to repeat the whole request and tells caller to send only unfinished targets.
+        const part = {
+          ...work,
+          callId: "part-once",
+          actionKey: fingerprint("part-once-action"),
+          requestHash: fingerprint("part-once-request"),
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...part }),
+        );
+        await f.write((m) =>
+          f.v2.dispatchWork("production-v2", {
+            ...m,
+            callId: part.callId,
+            requestHash: part.requestHash,
+          }),
+        );
+        await f.write((m) =>
+          f.v2.recordWorkOutcome("production-v2", {
+            ...m,
+            callId: part.callId,
+            status: "partial",
+            retryable: false,
+            evidenceIds: ["part-done"],
+          }),
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...part,
+              callId: "part-twice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Do not repeat this whole request: it already ran as part-once \(partial\) and has unfinished items\. Send new work for only the unfinished targets instead of repeating part-once\./,
+            );
+            assert.doesNotMatch(msg, /Move on|read_document/);
             return true;
           },
         );
