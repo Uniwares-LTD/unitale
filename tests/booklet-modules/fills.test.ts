@@ -4655,3 +4655,90 @@ test("#251: a retry of the same request reads the failed call's sources, whateve
   const older = [tuple("rev-layout"), tuple("rev-style-0")];
   assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
 });
+
+test("#271: sample_spec includes active character descriptions and skips characters removed from the roster", async () => {
+  const added = [
+    revision("rev-roster-sample", "book-roster", "book", {
+      kind: "roster",
+      subjectIds: ["leo", "sam"],
+    }),
+    revision("rev-leo-desc", "leo-description", "leo", {
+      ...description,
+      name: "Leo",
+    }),
+    revision("rev-sam-desc", "sam-description", "sam", {
+      ...description,
+      name: "Sam",
+      establishedFacts: ["Sam is a small brown dog."],
+    }),
+    revision("rev-retired-desc", "old-description", "old", {
+      ...description,
+      name: "Old",
+    }),
+  ];
+  rows.push(...added);
+  const customStore = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: [
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [
+            artifact("book-style", "style", "rev-style"),
+            artifact("book-roster", "roster", "rev-roster-sample"),
+          ],
+        },
+        {
+          id: "leo",
+          kind: "character",
+          label: "Leo",
+          artifacts: [
+            artifact("leo-description", "description", "rev-leo-desc"),
+          ],
+        },
+        {
+          id: "sam",
+          kind: "character",
+          label: "Sam",
+          artifacts: [
+            artifact("sam-description", "description", "rev-sam-desc"),
+          ],
+        },
+        {
+          id: "old",
+          kind: "character",
+          label: "Old",
+          artifacts: [
+            artifact("old-description", "description", "rev-retired-desc"),
+          ],
+        },
+        {
+          id: "sample-1",
+          kind: "style-sample",
+          artifacts: [artifact("sample-1-spec", "image-spec", "rev-spec")],
+        },
+      ],
+    },
+  });
+  try {
+    const filled = await fillAction(
+      "service",
+      {
+        service: "art-director",
+        callId: "sample-spec-1",
+        operation: "sample_spec",
+        items: [{ targetId: "sample-1" }],
+        sources: [],
+      },
+      customStore,
+    );
+    const sourceIds = filled.sources.map((s: any) => s.artifactId);
+    assert.ok(sourceIds.includes("book-style"));
+    assert.ok(sourceIds.includes("leo-description"));
+    assert.ok(sourceIds.includes("sam-description"));
+    assert.ok(!sourceIds.includes("old-description"));
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
