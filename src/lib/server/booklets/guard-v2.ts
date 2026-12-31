@@ -674,12 +674,13 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       ? null
       : repeatsAnsweredId(state.answered, state.humanInteraction, request);
     if (sameId) throw new GuardReject(answeredIdRefusal(sameId));
-    // Optional D22 policy PR (decision pending with Sina): once the creator picks
-    // "Make the rest without asking me" ("finish") at a checkpoint, refuse later
-    // story/style/characters checkpoints. Still allows "corrections" and brief questions.
+    // D22 amendment (#453): once the creator picks "Make the rest without asking me"
+    // ("finish") at a checkpoint, refuse later story/style/characters checkpoints and
+    // multi-sample "styles" parts until a later creator change clears it.
+    // Still allows "corrections" and brief questions.
     const skipped = corrections
       ? null
-      : checkpointAfterFinish(state.answered, request);
+      : checkpointAfterFinish(state.answered, request, state.finish);
     if (skipped) throw new GuardReject(finishCheckpointRefusal(skipped));
   }
   if (action === "begin_work" && get(request, "action") === "register") {
@@ -1416,47 +1417,65 @@ export function answeredIdRefusal(hit: { id: string; choices: string[] }) {
 const checkpointIds = new Set(["story", "style", "characters"]);
 
 /**
- * Whether a `request_human` asks a story/style/characters checkpoint after the creator
- * already picked "finish" ("Make the rest without asking me") at an earlier checkpoint.
- * Excludes answers that started a creator change, and never blocks "corrections" or
- * missing-fact brief questions.
+ * Whether a `request_human` asks a story/style/characters checkpoint or multi-sample
+ * `styles` choice after the creator picked "finish" ("Make the rest without asking me").
+ * Cleared whenever a later creator change starts (`finish === null`, or a later `change: true`
+ * entry in `answered`). Never blocks "corrections" or missing-fact brief questions.
  */
 export function checkpointAfterFinish(
   answered: unknown,
   request: unknown,
+  finish?: unknown,
 ): { id: string; from: string } | null {
-  if (!Array.isArray(answered)) return null;
-  const finish = answered.find(
-    (r: J) =>
-      isObj(r) &&
-      typeof r.id === "string" &&
-      checkpointIds.has(r.id) &&
-      r.change !== true &&
-      Array.isArray(r.choices) &&
-      r.choices.includes("finish"),
-  );
-  if (!finish) return null;
+  let from: string | null = null;
+  if (finish === null) {
+    return null;
+  } else if (
+    isObj(finish) &&
+    typeof finish.from === "string" &&
+    checkpointIds.has(finish.from)
+  ) {
+    from = finish.from;
+  } else if (Array.isArray(answered)) {
+    // Walk newest-to-oldest so a later creator change cancels an earlier "finish".
+    for (let i = answered.length - 1; i >= 0; i--) {
+      const r = answered[i] as J;
+      if (!isObj(r)) continue;
+      if (r.change === true) return null;
+      if (
+        typeof r.id === "string" &&
+        checkpointIds.has(r.id) &&
+        Array.isArray(r.choices) &&
+        r.choices.includes("finish")
+      ) {
+        from = r.id;
+        break;
+      }
+    }
+  }
+  if (!from) return null;
   const turn = get(request, "turn");
   const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
   for (const part of parts) {
+    if (!isObj(part)) continue;
     if (
-      isObj(part) &&
       part.type === "question" &&
       typeof part.id === "string" &&
       checkpointIds.has(part.id)
     )
-      return { id: part.id, from: finish.id };
+      return { id: part.id, from };
+    if (part.type === "styles") return { id: "styles", from };
   }
   return null;
 }
 
 export function finishCheckpointRefusal(hit: { id: string; from: string }) {
   return (
-    'The creator already chose "Make the rest without asking me" (finish) at checkpoint "' +
-    hit.from +
-    '": do not ask the "' +
+    'Continue without asking the "' +
     hit.id +
-    '" checkpoint. Carry on with the remaining book work; ask only for missing facts or used-up corrections.'
+    '" checkpoint: the creator chose "Make the rest without asking me" (finish) at "' +
+    hit.from +
+    '". Ask only for missing facts or used-up corrections.'
   );
 }
 

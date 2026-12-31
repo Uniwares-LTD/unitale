@@ -352,13 +352,18 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   what would change the work (a general rule). The checkpoint keeps the creator's last 6 answers
   as data and a started change as `humanInteraction.change`: recording what was answered or started
   is not deciding what to ask, so D22 holds (the app names no question due and holds no flag).
+  _Amended 2026-12-31 (#453 Option A):_ when the creator chooses `"finish"` (_"Make the rest without
+  asking me"_) at a `story`, `style`, or `characters` checkpoint, the app keeps `checkpoint.finish`
+  for the whole book and refuses later `story`/`style`/`characters` checkpoints and multi-sample
+  `styles` parts until a later creator change clears it. This carries out the creator's own command
+  (like Continue); the app still does not decide what to ask.
   One exception, decided on [#251](https://github.com/Uniwares-LTD/unitale/issues/251): when an item's
   corrections are used up, the app refuses another one with "Ask the creator what to do with this
   item". The refusal names the way out of a dead end; the prompt still writes and sends the
   question. The app only checks its form: asked alone, with one version behind "keep".
   The three default creator checkpoints (story, style, characters; owner decision
   2026-12-19) and their "finish without more questions" option are prompt text too: the
-  app requires no approval and stores no "skip checkpoints" flag.
+  app requires no approval (and keeps only `checkpoint.finish` once the creator chooses `"finish"`, as amended above).
 - **Every booklet is safe for children** ([ADR 0002](../../../decisions/0002-child-safety-policy.md)).
   Check a prompt change against that policy. Its rules and the age question are not in the prompts yet.
 - **The model is never the source of a value the system already knows** (D3 to D5, D13).

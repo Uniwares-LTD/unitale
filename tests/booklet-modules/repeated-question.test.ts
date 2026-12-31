@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  recordAnswers,
+  updatedFinishChoice,
+} from "../../src/lib/server/booklets/exchange-v2";
 import {
   answeredIdRefusal,
   checkpointAfterFinish,
@@ -619,12 +622,40 @@ test("after finish on a checkpoint, later checkpoints are refused while correcti
   assert.deepEqual(styleHit, { id: "style", from: "story" });
   assert.match(
     finishCheckpointRefusal(styleHit!),
-    /already chose "Make the rest without asking me" \(finish\) at checkpoint "story": do not ask the "style" checkpoint/,
+    /^Continue without asking the "style" checkpoint: the creator chose "Make the rest without asking me" \(finish\) at "story"\./,
   );
   assert.deepEqual(
     checkpointAfterFinish(finished, request(question("characters"))),
     { id: "characters", from: "story" },
   );
+  // Multi-sample styles part (no question id) is blocked after "finish".
+  const stylesTurn = {
+    version: 1,
+    parts: [
+      {
+        type: "styles",
+        prompt: "Pick a style",
+        options: [
+          {
+            id: "s1",
+            label: "One",
+            target: { artifactId: "a", revisionId: "r", contentHash: "h" },
+            assetId: "asset-1",
+          },
+          {
+            id: "s2",
+            label: "Two",
+            target: { artifactId: "a", revisionId: "r", contentHash: "h" },
+            assetId: "asset-2",
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(checkpointAfterFinish(finished, { turn: stylesTurn }), {
+    id: "styles",
+    from: "story",
+  });
   // Missing-fact brief questions and corrections remain allowed.
   assert.equal(
     checkpointAfterFinish(finished, request(question("audience"))),
@@ -637,7 +668,8 @@ test("after finish on a checkpoint, later checkpoints are refused while correcti
     ),
     null,
   );
-  // An answer that started a creator change does not count as "finish".
+  // An answer that started a creator change does not count as "finish", and a later
+  // creator change clears an earlier "finish" so changed work can be shown again.
   assert.equal(
     checkpointAfterFinish(
       [{ ...finished[0], change: true }],
@@ -645,10 +677,74 @@ test("after finish on a checkpoint, later checkpoints are refused while correcti
     ),
     null,
   );
-  // Through guardMain: rejected with the clear reason.
+  assert.equal(
+    checkpointAfterFinish(
+      [
+        finished[0],
+        {
+          requestId: "r-change",
+          id: "corrections",
+          prompt: "Change it",
+          choices: ["change"],
+          text: "make Sam bigger",
+          change: true,
+        },
+      ],
+      request(question("style")),
+    ),
+    null,
+  );
+  assert.equal(
+    checkpointAfterFinish([finished[0]], { turn: stylesTurn }, null),
+    null,
+  );
+  // Whole-book persistence: updatedFinishChoice keeps "finish" across plain answers
+  // even after it leaves the 6-answer rolling window, and clears on a creator change.
+  const finishStored = updatedFinishChoice(
+    undefined,
+    { requestId: "r-story", part: question("story") },
+    { kind: "answer", choices: ["finish"], text: "" },
+  );
+  assert.deepEqual(finishStored, { from: "story", requestId: "r-story" });
+  const evictedAnswered = Array.from({ length: 8 }, (_, i) => ({
+    requestId: `r-brief-${i}`,
+    id: `brief-${i}`,
+    prompt: "p",
+    choices: ["ok"],
+    text: "",
+  }));
+  assert.deepEqual(
+    checkpointAfterFinish(
+      evictedAnswered,
+      request(question("characters")),
+      finishStored,
+    ),
+    { id: "characters", from: "story" },
+  );
+  assert.equal(
+    updatedFinishChoice(
+      finishStored,
+      { requestId: "r-later-brief", part: question("audience") },
+      { kind: "answer", choices: ["6-8"], text: "" },
+    ),
+    undefined,
+  );
+  assert.equal(
+    updatedFinishChoice(
+      finishStored,
+      {
+        requestId: "r-later-change",
+        part: question("corrections", ["keep", "change"]),
+        change: { requested: true },
+      },
+      { kind: "answer", choices: ["change"], text: "redraw Mira" },
+    ),
+    null,
+  );
+  // Through guardMain: rejected with the clear reason for both checkpoints and styles.
   const res = guardMain(
     {
-      checkpoint: { answered: finished },
+      checkpoint: { answered: evictedAnswered, finish: finishStored },
       checkpointVersion: 1,
       fence: 1,
     },
@@ -659,5 +755,42 @@ test("after finish on a checkpoint, later checkpoints are refused while correcti
     },
   );
   assert.equal(res.action, "rejected");
-  assert.match(res.reason, /do not ask the "characters" checkpoint/);
+  assert.match(
+    res.reason,
+    /^Continue without asking the "characters" checkpoint/,
+  );
+  const stylesRes = guardMain(
+    {
+      checkpoint: { answered: evictedAnswered, finish: finishStored },
+      checkpointVersion: 1,
+      fence: 1,
+    },
+    {
+      action: "request_human",
+      request_json: JSON.stringify({
+        turn: stylesTurn,
+        presentation: { version: 1, cards: [] },
+      }),
+      reason: "r",
+    },
+  );
+  assert.equal(stylesRes.action, "rejected");
+  assert.match(
+    stylesRes.reason,
+    /^Continue without asking the "styles" checkpoint/,
+  );
+  // Cleared finish allows showing checkpoints again.
+  const afterChange = guardMain(
+    {
+      checkpoint: { answered: finished, finish: null },
+      checkpointVersion: 1,
+      fence: 1,
+    },
+    {
+      action: "request_human",
+      request_json: JSON.stringify(request(question("style"))),
+      reason: "r",
+    },
+  );
+  assert.notEqual(afterChange.action, "rejected");
 });
