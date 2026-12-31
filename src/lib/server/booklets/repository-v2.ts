@@ -2078,20 +2078,198 @@ export function bookletRepositoryV2(
             // a repeat review of an unchanged picture paused on an unnamed "unresolved" work).
             // Work that only asked for input has no result to read: sent to look for one, the
             // Manager paused the book twice (staging 2026-12-22, run 24cc110d).
-            const unresolved = () =>
-              bookletConflict(
+            const unresolved = async () => {
+              if (
                 previous.service !== "quality-reviewer" &&
-                  onlyAskedForInput(previous.resultPayload)
-                  ? `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`
-                  : ["succeeded", "partial"].includes(previous.status)
-                    ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
-                    : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
+                onlyAskedForInput(previous.resultPayload)
+              )
+                return bookletConflict(
+                  `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`,
+                );
+              if (["succeeded", "partial"].includes(previous.status)) {
+                if (previous.service === "quality-reviewer")
+                  return bookletConflict(
+                    `Read the existing result: this exact work already ran as ${previous.callId} (${previous.status}); use it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`,
+                  );
+                if (previous.status === "partial")
+                  return bookletConflict(
+                    `Send new work for unfinished targets only: ${previous.callId} (partial) already ran and has unfinished items; do not repeat the whole request.`,
+                  );
+                const opIds = new Set<string>([previous.callId]);
+                if (
+                  previous.service === "image-executor" &&
+                  previous.operation === "prepare"
+                ) {
+                  // Pictures save under the generate call ID derived from prepare.callId,
+                  // or under a later retry's call ID (exchange-generate-retry / retryOf).
+                  // Read generate rows once and walk the retry graph in memory (no retryOf index).
+                  const genId = fingerprint([
+                    "exchange-generate",
+                    previous.callId,
+                  ]);
+                  opIds.add(genId);
+                  const genRows = await work
+                    .find(
+                      {
+                        ownerId: actor.uid,
+                        productionId: p._id,
+                        service: "image-executor",
+                        operation: "generate",
+                      },
+                      { session, projection: { callId: 1, retryOf: 1 } },
+                    )
+                    .toArray();
+                  const byRetryOf = new Map<string, string[]>();
+                  const allIds = new Set<string>();
+                  for (const row of genRows) {
+                    const id = String(row.callId);
+                    allIds.add(id);
+                    if (typeof row.retryOf === "string") {
+                      const list = byRetryOf.get(row.retryOf) ?? [];
+                      list.push(id);
+                      byRetryOf.set(row.retryOf, list);
+                    }
+                  }
+                  const frontier = [genId];
+                  while (frontier.length && opIds.size < 25) {
+                    const cur = frontier.shift()!;
+                    const detRetry = fingerprint([
+                      "exchange-generate-retry",
+                      cur,
+                    ]);
+                    const candidates = [
+                      ...(byRetryOf.get(cur) ?? []),
+                      ...(allIds.has(detRetry) ? [detRetry] : []),
+                    ];
+                    for (const nextId of candidates) {
+                      if (!opIds.has(nextId)) {
+                        opIds.add(nextId);
+                        frontier.push(nextId);
+                      }
+                    }
+                  }
+                }
+                const savedRevs = await revisions
+                  .find(
+                    {
+                      productionId: p._id,
+                      ownerId: actor.uid,
+                      "provenance.operationId": { $in: [...opIds] },
+                    },
+                    {
+                      session,
+                      projection: { _id: 1, artifactId: 1, ordinal: 1 },
+                    },
+                  )
+                  .toArray();
+                if (!savedRevs.length)
+                  return bookletConflict(
+                    `Save the existing result first: ${previous.callId} (succeeded) has no saved revision yet; do not repeat this request.`,
+                  );
+                const savedByArtifact = new Map<
+                  string,
+                  { ids: Set<string>; maxOrdinal: number }
+                >();
+                for (const r of savedRevs) {
+                  const key = String(r.artifactId);
+                  const entry = savedByArtifact.get(key) ?? {
+                    ids: new Set<string>(),
+                    maxOrdinal: -1,
+                  };
+                  entry.ids.add(String(r._id));
+                  if (
+                    typeof r.ordinal === "number" &&
+                    r.ordinal > entry.maxOrdinal
+                  )
+                    entry.maxOrdinal = r.ordinal;
+                  savedByArtifact.set(key, entry);
+                }
+                const artifacts = p.subjects.flatMap((s) => s.artifacts);
+                // Fetch accepted revision ordinals only for targets that have a saved revision
+                // from this call and a different acceptedRevisionId (avoids false "replaced"
+                // when revising on top of an older accepted revision).
+                const checkAcceptedIds = value.targetIds
+                  .map((targetId) => {
+                    const art = artifacts.find((a) => a.id === targetId);
+                    const saved = savedByArtifact.get(targetId);
+                    return art &&
+                      saved &&
+                      art.acceptedRevisionId &&
+                      !saved.ids.has(art.acceptedRevisionId)
+                      ? art.acceptedRevisionId
+                      : null;
+                  })
+                  .filter((id): id is string => id !== null);
+                const acceptedOrdinals = new Map<string, number>();
+                if (checkAcceptedIds.length) {
+                  const accDocs = await revisions
+                    .find(
+                      {
+                        productionId: p._id,
+                        ownerId: actor.uid,
+                        _id: { $in: checkAcceptedIds as never },
+                      },
+                      { session, projection: { _id: 1, ordinal: 1 } },
+                    )
+                    .toArray();
+                  for (const doc of accDocs) {
+                    if (typeof doc.ordinal === "number")
+                      acceptedOrdinals.set(String(doc._id), doc.ordinal);
+                  }
+                }
+                const accepted: string[] = [];
+                const replaced: string[] = [];
+                const pending: string[] = [];
+                for (const targetId of value.targetIds) {
+                  const art = artifacts.find((a) => a.id === targetId);
+                  const saved = savedByArtifact.get(targetId);
+                  if (
+                    art &&
+                    art.acceptedRevisionId &&
+                    saved?.ids.has(art.acceptedRevisionId) &&
+                    art.currentRevisionId === art.acceptedRevisionId
+                  )
+                    accepted.push(targetId);
+                  else if (
+                    art &&
+                    saved &&
+                    art.acceptedRevisionId &&
+                    !saved.ids.has(art.acceptedRevisionId) &&
+                    (acceptedOrdinals.get(art.acceptedRevisionId) ?? -1) >
+                      saved.maxOrdinal
+                  )
+                    replaced.push(targetId);
+                  else pending.push(targetId);
+                }
+                const summary = [
+                  ...(accepted.length
+                    ? [`accepted current from it: ${accepted.join(", ")}`]
+                    : []),
+                  ...(replaced.length
+                    ? [`replaced by newer accepted: ${replaced.join(", ")}`]
+                    : []),
+                ].join("; ");
+                if (!pending.length && (accepted.length || replaced.length))
+                  return bookletConflict(
+                    `Continue to the next open step: ${previous.callId} (succeeded) already ran, and ${accepted.length && !replaced.length ? `${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"} from it` : summary}.`,
+                  );
+                if (pending.length && (accepted.length || replaced.length))
+                  return bookletConflict(
+                    `Read the pending targets before continuing: ${previous.callId} (succeeded) already ran; ${summary}. Pending save, review, or acceptance: ${pending.join(", ")}.`,
+                  );
+                return bookletConflict(
+                  `Review or accept the existing result: ${previous.callId} (succeeded) already ran for ${pending.length ? pending.join(", ") : "its targets"}, not yet accepted; do not repeat this request.`,
+                );
+              }
+              return bookletConflict(
+                `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
+            };
             // The app decides what is a retry: the same request as failed work retries it,
             // whatever retryOf says, and a changed request is new work (staging 2026-12-21,
             // run 87df544c: the prompt's "fix the request and retry" met refusals for a
             // changed request, and a fill released mid-book changed every pending retry's).
-            if (previous.status !== "failed") throw unresolved();
+            if (previous.status !== "failed") throw await unresolved();
             // A retry is a new call: its callId cannot name the failed work again.
             if (related.some((row) => row._id === workId))
               throw bookletConflict(
@@ -2107,7 +2285,7 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 `Pause: ${previous.callId} failed and its retry allowance is exhausted; the creator's Continue allows one more.`,
               );
-            if (!previous.retryable) throw unresolved();
+            if (!previous.retryable) throw await unresolved();
             if (
               fingerprint([
                 previous.service,
