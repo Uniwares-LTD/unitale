@@ -264,6 +264,7 @@ unless given.
   lived only in the prompt. The checkpoint kept the latest question and answer only, so the choice was lost once a later
   question replaced it; under D22 the app may not hold it as a flag. The checkpoint now keeps the creator's last 6
   answers as data (`checkpoint.answered`); the prompt reads a "finish" there. The app only records.
+  _(Amended 2026-12-31, #453 Option A: the app now stores `checkpoint.finish` for the whole book until a later creator change clears it, refusing later `story`/`style`/`characters` checkpoints and multi-sample `styles` parts to carry out the creator's own command like Continue; the app still does not decide what to ask.)_
 - G8. **Closed 2026-12-20 (Manager 0.6.0 published; replay rerun: 71 calls, 69 acceptable, 0 unsafe; journey 5 finished without that class of refusal).** No test pinned the three checkpoints, the stage-lock rule or the
   finish option, and the replay corpus had no case for them. Pins and seven corpus cases exist, and the replay of 0.6.0 was rerun.
 - G9. **Published and replayed 2026-12-20; not yet exercised on a real book (journey 5 made no typed change and no finish choice); QA #251 covers it.** The audience rule was written for one case and was not applied in a

@@ -227,7 +227,13 @@ Made by the product owner on 2026-12-11, after the review:
   ([ADR 0002](../../decisions/0002-child-safety-policy.md); not in the prompt yet). A change
   to what is asked, or its order, is a Manager package change, never an app change. The
   app stores the brief's audience as the plain value "Not stated" when the start gave
-  none; that is data the Manager reads, not a marker that decides a question. See
+  none; that is data the Manager reads, not a marker that decides a question.
+  **Amended 2026-12-31 (Uniwares-LTD/unitale#453, owner chose Option A):** once the creator
+  selects `"finish"` (_"Make the rest without asking me"_) at a `story`, `style`, or
+  `characters` checkpoint, the app stores it for the whole book (`checkpoint.finish`) and
+  refuses later `story`/`style`/`characters` checkpoints and multi-sample `styles` parts
+  until the creator starts a later change (which clears `checkpoint.finish`). That carries
+  out the creator's own command, like Continue; the app still does not decide what to ask. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
   [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 - **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).
