@@ -363,6 +363,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for the whole book and refuses later `story`/`style`/`characters` checkpoints and multi-sample
   `styles` parts until a later creator change clears it. This carries out the creator's own command
   (like Continue); the app still does not decide what to ask.
+  The app enforces only the limits D22 names (the finish choice and, once built, the child's age);
+  another one needs the owner's decision.
   One exception, decided on [#251](https://github.com/Uniwares-LTD/unitale/issues/251): when an item's
   corrections are used up, the app refuses another one with "Ask the creator what to do with this
   item". The refusal names the way out of a dead end; the prompt still writes and sends the
