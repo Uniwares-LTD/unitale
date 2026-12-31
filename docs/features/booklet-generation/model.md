@@ -129,6 +129,11 @@ the chosen options' words, the question's own ID, `change: true` for answers tha
 creator change with text cut to 500 characters instead of 200, and the turn and shown-work
 hashes for a plain answer only), recorded where each answer is recorded; both live in the
 opaque checkpoint JSON, so no schema changes.
+`checkpoint.finish` (`{from, requestId}`) records that the creator chose "Make the rest without
+asking me" (`finish`) at the `story`, `style` or `characters` question named in `from`. It stays
+for the whole book, beyond the `answered` limits, and becomes `null` when the creator starts a
+change. While it is set, the app refuses those three questions and a `styles` part (D22, amended
+2026-12-31). It is also opaque checkpoint JSON, so the JSON example and both diagrams do not change.
 `checkpoint.humanInteraction.keepOffer` (`{artifactId, revisionId}`) is the one version a
 `corrections` question shows with a `keep` option. When the creator chooses `keep` and types
 nothing, `checkpoint.kept` holds that version with up to 6 confirmed findings from its complete
