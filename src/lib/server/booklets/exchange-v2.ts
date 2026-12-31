@@ -1653,6 +1653,14 @@ export function bookletExchangeToolV2(deps: {
           state.humanInteraction,
           answer.response,
         );
+        // Carry out the creator's own "finish" command across the whole book until they
+        // start a later change (D22 amendment, #453).
+        const nextFinish = updatedFinishChoice(
+          state.finish,
+          state.humanInteraction,
+          answer.response,
+        );
+        if (nextFinish !== undefined) state.finish = nextFinish;
         const keep = keptOffer(state.humanInteraction);
         if (keep)
           state.kept = boundedKept([
@@ -4783,6 +4791,42 @@ export type AnsweredRecord = {
   /** True for an answer that started a creator change; kept past `answeredLimit`, with every answer after it. */
   change?: boolean;
 };
+export function updatedFinishChoice(
+  current: unknown,
+  interaction: Obj,
+  response: unknown,
+): { from: string; requestId: string } | null | undefined {
+  const requestId = String(interaction.requestId ?? "");
+  if (!requestId) return undefined;
+  // A creator-started change re-opens checkpoints, so clear any earlier "finish".
+  if (interaction.change !== undefined) return null;
+  const reply = typeof response === "string" ? safeJson(response) : response;
+  if (!isObj(reply)) return undefined;
+  const checkpointIds = new Set(["story", "style", "characters"]);
+  const questions = Array.isArray(interaction.questions)
+    ? interaction.questions.filter(isObj)
+    : [interaction.part];
+  const pairs: [unknown, unknown][] =
+    reply.kind === "answers" && Array.isArray(reply.items)
+      ? reply.items.map((item, i) => [
+          questions[i],
+          isObj(item) ? item.reply : null,
+        ])
+      : [[interaction.part, reply]];
+  for (const [part, r] of pairs) {
+    if (
+      isObj(part) &&
+      part.type === "question" &&
+      typeof part.id === "string" &&
+      checkpointIds.has(part.id) &&
+      isObj(r) &&
+      Array.isArray(r.choices) &&
+      r.choices.includes("finish")
+    )
+      return { from: part.id, requestId };
+  }
+  return undefined;
+}
 /**
  * Appends a question's answers to the checkpoint's list, one record per question: its prompt
  * (or an approval's subject) cut to 160 characters, the chosen IDs and their labels (cut to

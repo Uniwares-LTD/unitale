@@ -5193,6 +5193,260 @@ test("booklet repositories preserve embedded identities and transactional bounda
       },
     );
     await t.test(
+      "duplicate succeeded non-reviewer work warns not to repeat and names accepted current targets (#271)",
+      async () => {
+        const f = await managerFixture();
+        const work = {
+          callId: "prep-once",
+          runId: "run-1",
+          actionKey: fingerprint("prep-once-action"),
+          requestHash: fingerprint("prep-once-request"),
+          service: "image-executor" as const,
+          operation: "prepare",
+          category: "nonPaid" as const,
+          targetIds: ["story-v2"],
+          sources: [f.source],
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...work }),
+        );
+        await f.write((m) =>
+          f.v2.dispatchWork("production-v2", {
+            ...m,
+            callId: work.callId,
+            requestHash: work.requestHash,
+          }),
+        );
+        await f.write((m) =>
+          f.v2.recordWorkOutcome("production-v2", {
+            ...m,
+            callId: work.callId,
+            status: "succeeded",
+            retryable: false,
+            evidenceIds: ["prep-done"],
+          }),
+        );
+        // Unsaved succeeded call (even when an older revision is accepted & current): must say save first!
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                f.source.revisionId,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-unsaved",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Save the existing result first: prep-once \(succeeded\) has no saved revision yet; do not repeat this request\./,
+            );
+            assert.doesNotMatch(msg, /Continue|read_document/);
+            return true;
+          },
+        );
+        // Saved revision from prep-once, not yet accepted -> review/acceptance wording.
+        await f.db
+          .collection("bookletRevisions")
+          .updateOne(
+            { _id: f.source.revisionId as never },
+            { $set: { "provenance.operationId": "prep-once" } },
+          );
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId": null,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-twice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Review or accept the existing result: prep-once \(succeeded\) already ran for story-v2, not yet accepted; do not repeat this request\./,
+            );
+            assert.doesNotMatch(msg, /read_document|Continue/);
+            return true;
+          },
+        );
+        // Normal revise on top of an older accepted revision (v1 accepted, v2 saved from prep-once, not yet accepted) -> pending, NOT replaced!
+        const oldRev = (await f.db
+          .collection("bookletRevisions")
+          .findOne({ _id: f.source.revisionId as never }))!;
+        const oldOrdinal = Number(oldRev.ordinal ?? 1);
+        await f.db.collection("bookletRevisions").insertOne({
+          ...oldRev,
+          _id: "older-accepted-rev" as never,
+          ordinal: oldOrdinal - 1,
+          provenance: { ...oldRev.provenance, operationId: "older-op" },
+        });
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                "older-accepted-rev",
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-revise-pending",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Review or accept the existing result: prep-once \(succeeded\) already ran for story-v2, not yet accepted; do not repeat this request\./,
+            );
+            assert.doesNotMatch(msg, /replaced by newer accepted/);
+            return true;
+          },
+        );
+        // Saved revision from prep-once, later replaced by a strictly newer accepted revision -> says replaced, not "not yet accepted".
+        await f.db.collection("bookletRevisions").insertOne({
+          ...oldRev,
+          _id: "newer-rev-id" as never,
+          ordinal: oldOrdinal + 1,
+          provenance: { ...oldRev.provenance, operationId: "newer-op" },
+        });
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId": "newer-rev-id",
+              "subjects.$[].artifacts.$[a].currentRevisionId": "newer-rev-id",
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-replaced",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Continue to the next open step: prep-once \(succeeded\) already ran, and replaced by newer accepted: story-v2\./,
+            );
+            assert.doesNotMatch(msg, /not yet accepted/);
+            return true;
+          },
+        );
+        // Accepted current version FROM prep-once -> safe to say "Continue to the next open step".
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                f.source.revisionId,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-thrice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Continue to the next open step: prep-once \(succeeded\) already ran, and story-v2 already has an accepted current version from it\./,
+            );
+            assert.doesNotMatch(msg, /read_document/);
+            return true;
+          },
+        );
+        // Partial work: warns not to repeat the whole request and tells caller to send only unfinished targets.
+        const part = {
+          ...work,
+          callId: "part-once",
+          actionKey: fingerprint("part-once-action"),
+          requestHash: fingerprint("part-once-request"),
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...part }),
+        );
+        await f.write((m) =>
+          f.v2.dispatchWork("production-v2", {
+            ...m,
+            callId: part.callId,
+            requestHash: part.requestHash,
+          }),
+        );
+        await f.write((m) =>
+          f.v2.recordWorkOutcome("production-v2", {
+            ...m,
+            callId: part.callId,
+            status: "partial",
+            retryable: false,
+            evidenceIds: ["part-done"],
+          }),
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...part,
+              callId: "part-twice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Send new work for unfinished targets only: part-once \(partial\) already ran and has unfinished items; do not repeat the whole request\./,
+            );
+            assert.doesNotMatch(msg, /Move on|read_document/);
+            return true;
+          },
+        );
+      },
+    );
+    await t.test(
       "correction allowances survive invocation changes and exclude technical retries",
       async () => {
         const f = await managerFixture();

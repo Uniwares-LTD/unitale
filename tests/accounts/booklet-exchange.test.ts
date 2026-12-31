@@ -4337,6 +4337,23 @@ test("booklet exchange", async (t) => {
             /^The app retains every picture itself: send the same prepare again/,
           );
           assert.notEqual(retained.next, "pause", brief(retained));
+          // #450: resending a finished, accepted picture's prepare with a new callId follows
+          // prepare -> exchange-generate so it reports accepted instead of "Save first".
+          const repeatPrepare = structuredClone(pictureCall);
+          repeatPrepare.fence = await fenceNow();
+          repeatPrepare.decision.actions[0].callId = "picture-prepare-repeat";
+          repeatPrepare.decision.actions[0].invocationId =
+            "picture-invocation-repeat";
+          const repeated = await exchange(repeatPrepare);
+          assert.match(
+            repeated.refusal?.reason ?? "",
+            /Continue to the next open step: picture-prepare \(succeeded\) already ran, and sample-output already has an accepted current version from it\./,
+            brief(repeated),
+          );
+          assert.doesNotMatch(
+            repeated.refusal?.reason ?? "",
+            /Save the existing result first/,
+          );
         } finally {
           await db
             .collection("bookletSettings")

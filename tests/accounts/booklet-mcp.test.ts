@@ -5203,7 +5203,7 @@ test("booklet MCP uses real transport, capabilities and repository transactions"
             // The refusal names the work to reuse and how to mark a deliberate repeat (real journey 2).
             assert.match(
               JSON.stringify(repeat.content),
-              /Reuse the existing result: this exact work already ran as derived-review \(succeeded\).*constraints\.attempt/,
+              /Read the existing result: this exact work already ran as derived-review \(succeeded\).*constraints\.attempt/,
             );
             const second = await successful("begin_work", {
               action: "register",
