@@ -504,7 +504,7 @@ workflow:
                 text = error if isinstance(error, str) else ""
                 # Dify's "Bad Request Error" alone also covers some server errors, so it is not used.
                 code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
-                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials")]
+                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials"), ("your prompt was flagged as potentially violating our usage policy", "safety filter")]
                 detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in text), None)
                 if not detail:
                     return None

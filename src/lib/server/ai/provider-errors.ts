@@ -52,11 +52,16 @@ const refusalWords = [
   ["You exceeded your current quota", "no credit"],
   ["] Rate Limit Error,", "rate limit"],
   ["Incorrect model credentials provided", "credentials"],
+  // Read from staging Dify on 2026-12-31: "[models] Bad Request Error, Invalid prompt: your ...".
+  [
+    "your prompt was flagged as potentially violating our usage policy",
+    "safety filter",
+  ],
 ] as const;
 
 /**
  * A model provider's own answer that it refused the call, so nothing was made and no
- * result can arrive later: no credit, rate limit, credentials or a rejected request.
+ * result can arrive later: no credit, rate limit, credentials, a safety filter or a rejected request.
  * A timeout, 408, 409 or 5xx proves nothing and gives null; so does Dify's "Bad Request
  * Error" alone, which also covers some server errors. Returns fixed text with the cause and
  * the provider's short code only. The specialists' `refusal` in the workflow package
