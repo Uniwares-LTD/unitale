@@ -3972,9 +3972,15 @@ export function bookletExchangeToolV2(deps: {
               resultOmitted: true,
             }
           : null;
-    // After a refusal, the newest finished work stands in for the one being saved (P1b).
+    // After a refusal, keep the newest finished work as standIn only when it still has
+    // an unsaved proposal (e.g. a cast step whose save_revision was refused). An unrelated
+    // already-saved result confuses the Manager into repeating the refused request (#271).
     const latestView =
-      result && afterRefusal ? { ...result, standIn: true } : result;
+      result && afterRefusal
+        ? saved
+          ? null
+          : { ...result, standIn: true }
+        : result;
     return {
       production: {
         brief: production.brief ?? null,

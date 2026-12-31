@@ -2308,16 +2308,14 @@ test("booklet exchange", async (t) => {
           assert.equal(req.callId, "call-subject-fix");
           assert.equal(req.sources[0].revisionId, baseline._id);
         } finally {
-          await db
-            .collection("bookletProductions")
-            .updateOne(
-              { _id: "production" as never },
-              {
-                $set: {
-                  "subjects.0.artifacts.0.currentRevisionId": baseline._id,
-                },
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "subjects.0.artifacts.0.currentRevisionId": baseline._id,
               },
-            );
+            },
+          );
           await db
             .collection("bookletAssessments")
             .deleteOne({ _id: "assessment-subject-scope" as never });
@@ -7293,6 +7291,12 @@ test("booklet exchange", async (t) => {
         });
         assert.equal(first.refusal?.action, "service", brief(first));
         assert.match(first.refusal.reason, /no target \(book manuscript\)/);
+        // Already-saved unrelated work must not appear as standIn latest after a refusal (#271).
+        const latestAfterRefusal = JSON.parse(first.context).latest;
+        assert.ok(
+          latestAfterRefusal === null || latestAfterRefusal?.saved !== true,
+          `Expected no already-saved standIn latest after refusal, got ${JSON.stringify(latestAfterRefusal)}`,
+        );
         // Refused before it is registered, so it is recorded under the service.
         assert.equal(
           (await production()).checkpoint.refusals.at(-1).action,
