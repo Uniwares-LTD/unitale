@@ -2078,45 +2078,76 @@ export function bookletRepositoryV2(
             // a repeat review of an unchanged picture paused on an unnamed "unresolved" work).
             // Work that only asked for input has no result to read: sent to look for one, the
             // Manager paused the book twice (staging 2026-12-22, run 24cc110d).
-            const unresolved = () =>
-              bookletConflict(
+            const unresolved = async () => {
+              if (
                 previous.service !== "quality-reviewer" &&
-                  onlyAskedForInput(previous.resultPayload)
-                  ? `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`
-                  : ["succeeded", "partial"].includes(previous.status)
-                    ? (() => {
-                        if (previous.service === "quality-reviewer")
-                          return `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`;
-                        if (previous.status === "partial")
-                          return `Do not repeat this whole request: it already ran as ${previous.callId} (partial) and has unfinished items. Send new work for only the unfinished targets instead of repeating ${previous.callId}.`;
-                        const artifacts = p.subjects.flatMap(
-                          (s) => s.artifacts,
-                        );
-                        const accepted: string[] = [];
-                        const pending: string[] = [];
-                        for (const id of value.targetIds) {
-                          const art = artifacts.find((a) => a.id === id);
-                          if (
-                            art &&
-                            art.acceptedRevisionId !== null &&
-                            art.acceptedRevisionId === art.currentRevisionId
-                          )
-                            accepted.push(id);
-                          else pending.push(id);
-                        }
-                        if (accepted.length && !pending.length)
-                          return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"}. Move on to the next open step in context.`;
-                        if (accepted.length && pending.length)
-                          return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded). Accepted: ${accepted.join(", ")}. Still awaiting review or acceptance: ${pending.join(", ")}. Handle the pending target(s) instead of repeating this request.`;
-                        return `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded)${pending.length ? ` for ${pending.join(", ")}, which ${pending.length === 1 ? "is" : "are"} not yet accepted` : ""}. Move to review or acceptance for that work instead of repeating this request.`;
-                      })()
-                    : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
+                onlyAskedForInput(previous.resultPayload)
+              )
+                return bookletConflict(
+                  `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`,
+                );
+              if (["succeeded", "partial"].includes(previous.status)) {
+                if (previous.service === "quality-reviewer")
+                  return bookletConflict(
+                    `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`,
+                  );
+                if (previous.status === "partial")
+                  return bookletConflict(
+                    `Do not repeat this whole request: it already ran as ${previous.callId} (partial) and has unfinished items. Send new work for only the unfinished targets instead of repeating ${previous.callId}.`,
+                  );
+                const savedRevs = await revisions
+                  .find(
+                    {
+                      productionId: p._id,
+                      ownerId: actor.uid,
+                      "provenance.operationId": previous.callId,
+                    },
+                    { session, projection: { _id: 1, artifactId: 1 } },
+                  )
+                  .toArray();
+                if (!savedRevs.length)
+                  return bookletConflict(
+                    `Save the existing result first: ${previous.callId} (succeeded) has no saved revision yet. Do not repeat this request.`,
+                  );
+                const savedByArtifact = new Map(
+                  savedRevs.map((r) => [String(r.artifactId), String(r._id)]),
+                );
+                const artifacts = p.subjects.flatMap((s) => s.artifacts);
+                const accepted: string[] = [];
+                const pending: string[] = [];
+                for (const targetId of value.targetIds) {
+                  const art = artifacts.find((a) => a.id === targetId);
+                  const savedRevId = savedByArtifact.get(targetId);
+                  if (
+                    art &&
+                    savedRevId &&
+                    art.acceptedRevisionId === savedRevId &&
+                    art.currentRevisionId === savedRevId
+                  )
+                    accepted.push(targetId);
+                  else pending.push(targetId);
+                }
+                if (accepted.length && !pending.length)
+                  return bookletConflict(
+                    `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"} from it. Move on to the next open step in context.`,
+                  );
+                if (accepted.length && pending.length)
+                  return bookletConflict(
+                    `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded). Accepted from it: ${accepted.join(", ")}. Still awaiting save, review, or acceptance: ${pending.join(", ")}. Handle the pending target(s) instead of repeating this request.`,
+                  );
+                return bookletConflict(
+                  `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded)${pending.length ? ` for ${pending.join(", ")}, which ${pending.length === 1 ? "is" : "are"} not yet accepted` : ""}. Move to review or acceptance for that work instead of repeating this request.`,
+                );
+              }
+              return bookletConflict(
+                `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
+            };
             // The app decides what is a retry: the same request as failed work retries it,
             // whatever retryOf says, and a changed request is new work (staging 2026-12-21,
             // run 87df544c: the prompt's "fix the request and retry" met refusals for a
             // changed request, and a fill released mid-book changed every pending retry's).
-            if (previous.status !== "failed") throw unresolved();
+            if (previous.status !== "failed") throw await unresolved();
             // A retry is a new call: its callId cannot name the failed work again.
             if (related.some((row) => row._id === workId))
               throw bookletConflict(
@@ -2132,7 +2163,7 @@ export function bookletRepositoryV2(
               throw bookletConflict(
                 `Pause: ${previous.callId} failed and its retry allowance is exhausted; the creator's Continue allows one more.`,
               );
-            if (!previous.retryable) throw unresolved();
+            if (!previous.retryable) throw await unresolved();
             if (
               fingerprint([
                 previous.service,

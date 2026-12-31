@@ -5226,7 +5226,55 @@ test("booklet repositories preserve embedded identities and transactional bounda
             evidenceIds: ["prep-done"],
           }),
         );
-        // Before acceptance: warns not to repeat and names pending target; no "move on" or read_document.
+        // Unsaved succeeded call (even when an older revision is accepted & current): must say save first!
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                f.source.revisionId,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-unsaved",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Save the existing result first: prep-once \(succeeded\) has no saved revision yet\. Do not repeat this request\./,
+            );
+            assert.doesNotMatch(msg, /Move on|read_document/);
+            return true;
+          },
+        );
+        // Saved revision from prep-once, not yet accepted -> review/acceptance wording.
+        await f.db
+          .collection("bookletRevisions")
+          .updateOne(
+            { _id: f.source.revisionId as never },
+            { $set: { "provenance.operationId": "prep-once" } },
+          );
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId": null,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
         await assert.rejects(
           f.write((m) =>
             f.v2.registerWork("production-v2", {
@@ -5245,7 +5293,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             return true;
           },
         );
-        // After acceptance: names the target that already has an accepted current version.
+        // Accepted current version FROM prep-once -> safe to say "Move on".
         await f.db.collection("bookletProductions").updateOne(
           { _id: "production-v2" as never },
           {
@@ -5270,7 +5318,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version\. Move on to the next open step in context\./,
+              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version from it\. Move on to the next open step in context\./,
             );
             assert.doesNotMatch(msg, /read_document/);
             return true;
