@@ -45,18 +45,27 @@ export function workflowFailure(error: unknown): string {
   return "The workflow failed in Dify. Check the execution details in Dify for more information.";
 }
 
-/** Provider wording that proves a refusal when no HTTP status is in the text. */
+/** Provider wording that proves a refusal when no HTTP status is in the text (matched lowercase). */
 const refusalWords = [
   // Read from staging Dify on 2026-12-30: "[models] Bad Request Error, You have no credits ...".
-  ["You have no credits remaining", "no credit"],
-  ["You exceeded your current quota", "no credit"],
-  ["] Rate Limit Error,", "rate limit"],
-  ["Incorrect model credentials provided", "credentials"],
+  ["you have no credits remaining", "no credit"],
+  ["you exceeded your current quota", "no credit"],
+  ["] rate limit error,", "rate limit"],
+  ["incorrect model credentials provided", "credentials"],
+  // Read from staging Dify on 2026-12-31: "[models] Bad Request Error, Invalid prompt: your ...".
+  [
+    "your prompt was flagged as potentially violating our usage policy",
+    "safety filter",
+  ],
+  ["content_policy_violation", "safety filter"],
+  ["moderation_blocked", "safety filter"],
+  ["rejected by the safety system", "safety filter"],
+  ["violates our content policy", "safety filter"],
 ] as const;
 
 /**
  * A model provider's own answer that it refused the call, so nothing was made and no
- * result can arrive later: no credit, rate limit, credentials or a rejected request.
+ * result can arrive later: no credit, rate limit, credentials, a safety filter or a rejected request.
  * A timeout, 408, 409 or 5xx proves nothing and gives null; so does Dify's "Bad Request
  * Error" alone, which also covers some server errors. Returns fixed text with the cause and
  * the provider's short code only. The specialists' `refusal` in the workflow package
@@ -64,10 +73,12 @@ const refusalWords = [
  */
 export function providerRefusal(error: unknown): string | null {
   const text = typeof error === "string" ? error : "";
+  if (/\bError code: (408|409|5\d\d)\b/.test(text)) return null;
+  const lower = text.toLowerCase();
   const status = /\bError code: (400|401|403|404|413|422|429)\b/.exec(text);
   const detail = status
     ? "HTTP " + status[1]
-    : refusalWords.find(([phrase]) => text.includes(phrase))?.[1];
+    : refusalWords.find(([phrase]) => lower.includes(phrase))?.[1];
   if (!detail) return null;
   const code = /['"]code['"]: ['"]([a-z0-9_]{1,60})['"]/.exec(text);
   return `The AI provider refused this request and made nothing (${detail}${

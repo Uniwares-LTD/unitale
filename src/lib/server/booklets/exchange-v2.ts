@@ -3896,8 +3896,17 @@ export function bookletExchangeToolV2(deps: {
               ? { ...owner, callId: work }
               : {
                   ...owner,
-                  // The Manager's own reasoning rows are never the work it was saving.
-                  service: { $ne: "manager" },
+                  // Manager reasoning rows are never saved work. Skip quality-reviewer
+                  // unless record_assessment itself was refused: reviews live in
+                  // bookletAssessments (not bookletRevisions), so saved below cannot detect
+                  // them and they showed up as misleading standIns after unrelated refusals (#271).
+                  service: {
+                    $nin: ["record_assessment", "record_acceptance"].includes(
+                      String(last.action ?? ""),
+                    )
+                      ? ["manager"]
+                      : ["manager", "quality-reviewer"],
+                  },
                   status: "succeeded",
                   resultPayload: { $exists: true },
                 },
@@ -3972,9 +3981,15 @@ export function bookletExchangeToolV2(deps: {
               resultOmitted: true,
             }
           : null;
-    // After a refusal, the newest finished work stands in for the one being saved (P1b).
+    // After a refusal, keep the newest finished work as standIn only when it still has
+    // an unsaved proposal (e.g. a cast step whose save_revision was refused). An unrelated
+    // already-saved result confuses the Manager into repeating the refused request (#271).
     const latestView =
-      result && afterRefusal ? { ...result, standIn: true } : result;
+      result && afterRefusal
+        ? saved
+          ? null
+          : { ...result, standIn: true }
+        : result;
     return {
       production: {
         brief: production.brief ?? null,
