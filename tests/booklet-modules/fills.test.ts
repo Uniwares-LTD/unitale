@@ -4656,37 +4656,56 @@ test("#251: a retry of the same request reads the failed call's sources, whateve
   assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
 });
 
-test("#271: characters checkpoint with images requires every active character's accepted reference picture", async () => {
+test("#271: characters checkpoint with images auto-adds missing active character pictures (including unaccepted redraws)", async () => {
+  const withAsset = (row: any, assetId: string) => ({
+    ...row,
+    assets: [{ assetId, sha256: "0".repeat(64) }],
+  });
   const added = [
     revision("rev-roster-chars", "book-roster", "book", {
       kind: "roster",
       subjectIds: ["leo", "mira", "unaccepted"],
     }),
-    revision("rev-leo-ref", "leo-reference", "leo", {
-      kind: "reference",
-      role: "character",
-    }),
-    revision("rev-mira-ref-old", "mira-reference", "mira", {
-      kind: "reference",
-      role: "character",
-    }),
-    revision("rev-mira-ref", "mira-reference", "mira", {
-      kind: "reference",
-      role: "character",
-    }),
-    revision("rev-unaccepted-ref", "unaccepted-reference", "unaccepted", {
-      kind: "reference",
-      role: "character",
-    }),
-    revision("rev-old-ref", "old-reference", "old", {
-      kind: "reference",
-      role: "character",
-    }),
+    withAsset(
+      revision("rev-leo-ref", "leo-reference", "leo", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-leo",
+    ),
+    withAsset(
+      revision("rev-mira-ref-old", "mira-reference", "mira", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-mira-old",
+    ),
+    withAsset(
+      revision("rev-mira-ref", "mira-reference", "mira", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-mira-new",
+    ),
+    withAsset(
+      revision("rev-unaccepted-ref", "unaccepted-reference", "unaccepted", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-unacc",
+    ),
+    withAsset(
+      revision("rev-old-ref", "old-reference", "old", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-old",
+    ),
   ];
   rows.push(...added);
-  const ref = (id: string, rev: string, accepted = true) => ({
+  const ref = (id: string, rev: string, acceptedRev: string | null = rev) => ({
     ...artifact(id, "reference", rev),
-    ...(accepted ? { acceptedRevisionId: rev } : {}),
+    ...(acceptedRev ? { acceptedRevisionId: acceptedRev } : {}),
   });
   const customStore = Object.assign(store(), {
     production: {
@@ -4707,13 +4726,15 @@ test("#271: characters checkpoint with images requires every active character's 
           id: "mira",
           kind: "character",
           label: "Mira",
-          artifacts: [ref("mira-reference", "rev-mira-ref")],
+          artifacts: [
+            ref("mira-reference", "rev-mira-ref", "rev-mira-ref-old"),
+          ],
         },
         {
           id: "unaccepted",
           kind: "character",
-          label: "NoRef",
-          artifacts: [ref("unaccepted-reference", "rev-unaccepted-ref", false)],
+          label: "PendingChar",
+          artifacts: [ref("unaccepted-reference", "rev-unaccepted-ref", null)],
         },
         {
           id: "old",
@@ -4747,35 +4768,30 @@ test("#271: characters checkpoint with images requires every active character's 
       customStore,
     );
   try {
-    await assert.rejects(
-      () =>
-        ask([
-          { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
-        ]),
-      /missing or outdated image part\(s\) for mira \(mira-reference\)/,
-    );
-    await assert.rejects(
-      () =>
-        ask([
-          { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
-          {
-            type: "image",
-            target: {
-              artifactId: "mira-reference",
-              revisionId: "rev-mira-ref-old",
-            },
-            assetId: "a2",
-            alt: "Mira",
-          },
-        ]),
-      /missing or outdated image part\(s\) for mira \(mira-reference\)/,
-    );
-    const complete = await ask([
-      { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
-      { type: "image", target: "mira-reference", assetId: "a2", alt: "Mira" },
+    // Missing Mira (with newer current redraw than accepted) + unaccepted character are auto-added; retired "old" is skipped.
+    const filled = await ask([
+      {
+        type: "image",
+        target: "leo-reference",
+        assetId: "asset-leo",
+        alt: "Leo",
+      },
     ]);
-    assert.equal(complete.targets.length, 2);
-    // Text-only question with id "characters" (no image parts) is still allowed.
+    const imgs = filled.turn.parts.filter((p: any) => p.type === "image");
+    assert.deepEqual(
+      imgs.map((p: any) => [
+        p.target.artifactId,
+        p.target.revisionId,
+        p.assetId,
+      ]),
+      [
+        ["leo-reference", "rev-leo-ref", "asset-leo"],
+        ["mira-reference", "rev-mira-ref", "asset-mira-new"],
+        ["unaccepted-reference", "rev-unaccepted-ref", "asset-unacc"],
+      ],
+    );
+    assert.equal(filled.turn.parts.at(-1).type, "question");
+    // Text-only question with id "characters" (no image parts) stays untouched.
     const textOnly = await ask([]);
     assert.equal(textOnly.targets.length, 0);
   } finally {

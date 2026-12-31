@@ -2397,9 +2397,9 @@ class Filler {
         part.body = text(content.premise, 6000) ?? part.body;
       }
     }
-    args.targets = tuples;
-    // A "characters" checkpoint that shows pictures must show every active character's
-    // accepted reference picture so a redrawn character cannot be left out of the question.
+    // On a "characters" checkpoint that shows pictures, auto-add any active character's
+    // missing current reference picture (up to the 20-part turn limit) instead of refusing,
+    // so a redrawn character (accepted or current) is never omitted from creator approval.
     const asksCharacters = parts.some(
       (part) =>
         isObj(part) && part.type === "question" && part.id === "characters",
@@ -2407,54 +2407,82 @@ class Filler {
     const imageParts = parts.filter(
       (part) => isObj(part) && part.type === "image",
     );
-    if (asksCharacters && imageParts.length > 0) {
+    if (asksCharacters && imageParts.length > 0 && parts.length < 20) {
       const book = [...this.subjects.values()].find((s) => s.kind === "book");
       const rosterId = (book?.artifacts ?? []).find(
         (a: Obj) =>
           a.kind === "roster" && typeof a.currentRevisionId === "string",
       )?.currentRevisionId;
-      if (typeof rosterId === "string") await this.load([rosterId]);
+      const refs: { subject: Obj; artifact: Obj; revisionId: string }[] = [];
+      for (const subject of this.subjects.values()) {
+        if (subject.kind !== "character") continue;
+        for (const artifact of subject.artifacts ?? []) {
+          if (artifact.kind !== "reference") continue;
+          const revisionId =
+            typeof artifact.currentRevisionId === "string"
+              ? artifact.currentRevisionId
+              : typeof artifact.acceptedRevisionId === "string"
+                ? artifact.acceptedRevisionId
+                : null;
+          if (revisionId) refs.push({ subject, artifact, revisionId });
+        }
+      }
+      await this.load([
+        ...(typeof rosterId === "string" ? [rosterId] : []),
+        ...refs.map((r) => r.revisionId),
+      ]);
       const roster =
         typeof rosterId === "string"
           ? this.read.get(rosterId)?.content
           : undefined;
-      const shown = new Map<string, Set<string>>();
+      const shown = new Set<string>();
       for (const part of imageParts) {
-        const artifactId = isObj(part.target)
-          ? part.target.artifactId
-          : nameOf(part.target);
-        const revisionId = isObj(part.target)
-          ? part.target.revisionId
-          : undefined;
-        if (typeof artifactId === "string" && typeof revisionId === "string") {
-          const revs = shown.get(artifactId) ?? new Set<string>();
-          revs.add(revisionId);
-          shown.set(artifactId, revs);
-        }
+        if (isObj(part.target) && typeof part.target.artifactId === "string")
+          shown.add(part.target.artifactId);
       }
-      const missing: string[] = [];
-      for (const subject of this.subjects.values()) {
-        if (subject.kind !== "character") continue;
+      const added: Obj[] = [];
+      for (const { subject, artifact, revisionId } of refs) {
+        if (parts.length + added.length >= 20) break;
         if (
           isObj(roster) &&
           Array.isArray(roster.subjectIds) &&
           !roster.subjectIds.includes(subject.id)
         )
           continue;
-        for (const artifact of subject.artifacts ?? []) {
-          if (
-            artifact.kind === "reference" &&
-            typeof artifact.acceptedRevisionId === "string" &&
-            !shown.get(String(artifact.id))?.has(artifact.acceptedRevisionId)
+        if (shown.has(String(artifact.id))) continue;
+        const row = this.read.get(revisionId);
+        if (!row || !Array.isArray(row.assets) || row.assets.length !== 1)
+          continue;
+        const target = {
+          artifactId: String(artifact.id),
+          revisionId: String(row._id),
+          contentHash: String(row.contentHash),
+        };
+        added.push({
+          type: "image",
+          target,
+          assetId: String(row.assets[0].assetId),
+          alt: String(subject.label ?? subject.id).slice(0, 300),
+        });
+        if (
+          !tuples.some(
+            (t) =>
+              t.artifactId === target.artifactId &&
+              t.revisionId === target.revisionId,
           )
-            missing.push(`${subject.id} (${artifact.id})`);
-        }
+        )
+          tuples.push(target);
+        shown.add(target.artifactId);
       }
-      if (missing.length > 0)
-        throw new FillRefusal(
-          `Include every active character's accepted reference picture in the "characters" checkpoint before asking: missing or outdated image part(s) for ${missing.join(", ")}.`,
+      if (added.length > 0) {
+        const qAt = parts.findIndex(
+          (part) =>
+            isObj(part) && part.type === "question" && part.id === "characters",
         );
+        parts.splice(qAt >= 0 ? qAt : parts.length, 0, ...added);
+      }
     }
+    args.targets = tuples;
     return args;
   }
 
