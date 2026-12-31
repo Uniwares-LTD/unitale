@@ -4655,3 +4655,130 @@ test("#251: a retry of the same request reads the failed call's sources, whateve
   const older = [tuple("rev-layout"), tuple("rev-style-0")];
   assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
 });
+
+test("#271: characters checkpoint with images requires every active character's accepted reference picture", async () => {
+  const added = [
+    revision("rev-roster-chars", "book-roster", "book", {
+      kind: "roster",
+      subjectIds: ["leo", "mira", "unaccepted"],
+    }),
+    revision("rev-leo-ref", "leo-reference", "leo", {
+      kind: "reference",
+      role: "character",
+    }),
+    revision("rev-mira-ref-old", "mira-reference", "mira", {
+      kind: "reference",
+      role: "character",
+    }),
+    revision("rev-mira-ref", "mira-reference", "mira", {
+      kind: "reference",
+      role: "character",
+    }),
+    revision("rev-unaccepted-ref", "unaccepted-reference", "unaccepted", {
+      kind: "reference",
+      role: "character",
+    }),
+    revision("rev-old-ref", "old-reference", "old", {
+      kind: "reference",
+      role: "character",
+    }),
+  ];
+  rows.push(...added);
+  const ref = (id: string, rev: string, accepted = true) => ({
+    ...artifact(id, "reference", rev),
+    ...(accepted ? { acceptedRevisionId: rev } : {}),
+  });
+  const customStore = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: [
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [artifact("book-roster", "roster", "rev-roster-chars")],
+        },
+        {
+          id: "leo",
+          kind: "character",
+          label: "Leo",
+          artifacts: [ref("leo-reference", "rev-leo-ref")],
+        },
+        {
+          id: "mira",
+          kind: "character",
+          label: "Mira",
+          artifacts: [ref("mira-reference", "rev-mira-ref")],
+        },
+        {
+          id: "unaccepted",
+          kind: "character",
+          label: "NoRef",
+          artifacts: [ref("unaccepted-reference", "rev-unaccepted-ref", false)],
+        },
+        {
+          id: "old",
+          kind: "character",
+          label: "Old",
+          artifacts: [ref("old-reference", "rev-old-ref")],
+        },
+      ],
+    },
+  });
+  const ask = (parts: any[]) =>
+    fillAction(
+      "request_human",
+      {
+        question: "Do these character references look right?",
+        turn: {
+          version: 1,
+          parts: [
+            ...parts,
+            {
+              type: "question",
+              id: "characters",
+              kind: "single",
+              prompt: "Do these look right?",
+              options: [{ id: "continue", label: "Looks good" }],
+              freeText: true,
+            },
+          ],
+        },
+      },
+      customStore,
+    );
+  try {
+    await assert.rejects(
+      () =>
+        ask([
+          { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
+        ]),
+      /missing or outdated image part\(s\) for mira \(mira-reference\)/,
+    );
+    await assert.rejects(
+      () =>
+        ask([
+          { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
+          {
+            type: "image",
+            target: {
+              artifactId: "mira-reference",
+              revisionId: "rev-mira-ref-old",
+            },
+            assetId: "a2",
+            alt: "Mira",
+          },
+        ]),
+      /missing or outdated image part\(s\) for mira \(mira-reference\)/,
+    );
+    const complete = await ask([
+      { type: "image", target: "leo-reference", assetId: "a1", alt: "Leo" },
+      { type: "image", target: "mira-reference", assetId: "a2", alt: "Mira" },
+    ]);
+    assert.equal(complete.targets.length, 2);
+    // Text-only question with id "characters" (no image parts) is still allowed.
+    const textOnly = await ask([]);
+    assert.equal(textOnly.targets.length, 0);
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
