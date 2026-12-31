@@ -1535,6 +1535,8 @@ test("a specialist reports a call the provider refused as failed, and any other 
     "[models] Bad Request Error, safety system unavailable",
     "[models] Bad Request Error, Request timed out while checking content policy",
     "Error code: 500 - {'error': {'message': 'Internal error while checking content policy'}}",
+    "Error code: 500 - {'error': {'code': 'content_policy_violation'}}",
+    "Error code: 408 - {'error': {'message': 'your prompt was flagged as potentially violating our usage policy'}}",
     "Error code: 503 - Content policy service unavailable",
     "Error code: 409 - conflict",
     "[models] Bad Request Error, The server had an error while processing your request.",
@@ -1598,6 +1600,8 @@ test("a specialist reports a call the provider refused as failed, and any other 
   assert.deepEqual(cases.map(providerRefusal).map(Boolean), [
     ...[true, true, true, true, true, true, true, true, true, true],
     ...[
+      false,
+      false,
       false,
       false,
       false,
