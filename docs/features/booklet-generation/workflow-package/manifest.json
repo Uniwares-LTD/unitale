@@ -52,8 +52,8 @@
     {
       "service": "art-director",
       "path": "art-director/workflow.yaml",
-      "sha256": "b0c83c9b9bd04d0353e16d3f51292bd87e546cbf0f5d7a9f78024316bd37d652",
-      "bytes": 34661,
+      "sha256": "cc46846f5ec8363b182946dc110eda8bc407144045da476d83bc92b2d827a327",
+      "bytes": 34765,
       "publicationId": null,
       "workflowToolId": null
     },

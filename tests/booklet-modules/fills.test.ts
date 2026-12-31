@@ -4798,3 +4798,113 @@ test("#271: characters checkpoint with images auto-adds missing active character
     for (const row of added) rows.splice(rows.indexOf(row), 1);
   }
 });
+
+test("#271: sample_spec includes active character descriptions and skips characters removed from the roster", async () => {
+  const added = [
+    revision("rev-roster-sample", "book-roster", "book", {
+      kind: "roster",
+      subjectIds: ["leo", "sam"],
+    }),
+    revision("rev-leo-desc", "leo-description", "leo", {
+      ...description,
+      name: "Leo",
+    }),
+    revision("rev-sam-desc", "sam-description", "sam", {
+      ...description,
+      name: "Sam",
+      establishedFacts: ["Sam is a small brown dog."],
+    }),
+    revision("rev-retired-desc", "old-description", "old", {
+      ...description,
+      name: "Old",
+    }),
+    {
+      ...revision("rev-stale-desc", "stale-description", "stale", {
+        ...description,
+        name: "Stale",
+      }),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-0" }],
+    },
+    revision("rev-concept-1", "book-concept", "book", { kind: "concept" }),
+  ];
+  rows.push(...added);
+  const customStore = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: [
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [
+            {
+              ...artifact("book-concept", "concept", "rev-concept-1"),
+              acceptedRevisionId: "rev-concept-1",
+            },
+            artifact("book-style", "style", "rev-style"),
+            artifact("book-roster", "roster", "rev-roster-sample"),
+          ],
+        },
+        {
+          id: "leo",
+          kind: "character",
+          label: "Leo",
+          artifacts: [
+            artifact("leo-description", "description", "rev-leo-desc"),
+          ],
+        },
+        {
+          id: "sam",
+          kind: "character",
+          label: "Sam",
+          artifacts: [
+            artifact("sam-description", "description", "rev-sam-desc"),
+          ],
+        },
+        {
+          id: "old",
+          kind: "character",
+          label: "Old",
+          artifacts: [
+            artifact("old-description", "description", "rev-retired-desc"),
+          ],
+        },
+        {
+          id: "stale",
+          kind: "character",
+          label: "Stale",
+          artifacts: [
+            artifact("stale-description", "description", "rev-stale-desc"),
+          ],
+        },
+        {
+          id: "sample-1",
+          kind: "style-sample",
+          artifacts: [artifact("sample-1-spec", "image-spec", "rev-spec")],
+        },
+      ],
+    },
+  });
+  try {
+    (added[0].content as any).subjectIds.push("stale");
+    const filled = await fillAction(
+      "service",
+      {
+        service: "art-director",
+        callId: "sample-spec-1",
+        operation: "sample_spec",
+        items: [{ targetId: "sample-1" }],
+        sources: [],
+      },
+      customStore,
+    );
+    const sourceIds = filled.sources.map((s: any) => s.artifactId);
+    assert.ok(sourceIds.includes("book-style"));
+    assert.ok(sourceIds.includes("leo-description"));
+    assert.ok(sourceIds.includes("sam-description"));
+    assert.ok(!sourceIds.includes("old-description"));
+    assert.ok(!sourceIds.includes("stale-description"));
+    assert.ok(!sourceIds.includes("book-roster"));
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
