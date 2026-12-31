@@ -674,6 +674,13 @@ function plan(c: Obj, d: Obj, reason: string, carry: string): GuardStep {
       ? null
       : repeatsAnsweredId(state.answered, state.humanInteraction, request);
     if (sameId) throw new GuardReject(answeredIdRefusal(sameId));
+    // Optional D22 policy PR (decision pending with Sina): once the creator picks
+    // "Make the rest without asking me" ("finish") at a checkpoint, refuse later
+    // story/style/characters checkpoints. Still allows "corrections" and brief questions.
+    const skipped = corrections
+      ? null
+      : checkpointAfterFinish(state.answered, request);
+    if (skipped) throw new GuardReject(finishCheckpointRefusal(skipped));
   }
   if (action === "begin_work" && get(request, "action") === "register") {
     const child = get(request, "childRequest");
@@ -1403,6 +1410,53 @@ export function answeredIdRefusal(hit: { id: string; choices: string[] }) {
     '" (answer: ' +
     hit.choices.join(", ") +
     "). Nothing it shows has changed: do not ask it again; carry on from that answer."
+  );
+}
+
+const checkpointIds = new Set(["story", "style", "characters"]);
+
+/**
+ * Whether a `request_human` asks a story/style/characters checkpoint after the creator
+ * already picked "finish" ("Make the rest without asking me") at an earlier checkpoint.
+ * Excludes answers that started a creator change, and never blocks "corrections" or
+ * missing-fact brief questions.
+ */
+export function checkpointAfterFinish(
+  answered: unknown,
+  request: unknown,
+): { id: string; from: string } | null {
+  if (!Array.isArray(answered)) return null;
+  const finish = answered.find(
+    (r: J) =>
+      isObj(r) &&
+      typeof r.id === "string" &&
+      checkpointIds.has(r.id) &&
+      r.change !== true &&
+      Array.isArray(r.choices) &&
+      r.choices.includes("finish"),
+  );
+  if (!finish) return null;
+  const turn = get(request, "turn");
+  const parts: J[] = isObj(turn) && Array.isArray(turn.parts) ? turn.parts : [];
+  for (const part of parts) {
+    if (
+      isObj(part) &&
+      part.type === "question" &&
+      typeof part.id === "string" &&
+      checkpointIds.has(part.id)
+    )
+      return { id: part.id, from: finish.id };
+  }
+  return null;
+}
+
+export function finishCheckpointRefusal(hit: { id: string; from: string }) {
+  return (
+    'The creator already chose "Make the rest without asking me" (finish) at checkpoint "' +
+    hit.from +
+    '": do not ask the "' +
+    hit.id +
+    '" checkpoint. Carry on with the remaining book work; ask only for missing facts or used-up corrections.'
   );
 }
 

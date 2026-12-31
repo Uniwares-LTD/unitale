@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { recordAnswers } from "../../src/lib/server/booklets/exchange-v2";
 import {
   answeredIdRefusal,
+  checkpointAfterFinish,
   earlierAnswerRefusal,
+  finishCheckpointRefusal,
   guardMain,
   repeatedQuestionRefusal,
   repeatsAnswered,
@@ -593,4 +595,69 @@ test("words typed at a corrections question are a change, unless it is kept (#25
     ),
     true,
   );
+});
+
+test("after finish on a checkpoint, later checkpoints are refused while corrections and brief questions stay allowed (#271)", () => {
+  const finished = [
+    {
+      requestId: "r-story",
+      id: "story",
+      prompt: "Does the story look right?",
+      choices: ["finish"],
+      text: "",
+    },
+    {
+      requestId: "r-corr",
+      id: "corrections",
+      prompt: "Keep or change?",
+      choices: ["keep"],
+      text: "",
+    },
+  ];
+  // Style and characters checkpoints are blocked after "finish" on story.
+  const styleHit = checkpointAfterFinish(finished, request(question("style")));
+  assert.deepEqual(styleHit, { id: "style", from: "story" });
+  assert.match(
+    finishCheckpointRefusal(styleHit!),
+    /already chose "Make the rest without asking me" \(finish\) at checkpoint "story": do not ask the "style" checkpoint/,
+  );
+  assert.deepEqual(
+    checkpointAfterFinish(finished, request(question("characters"))),
+    { id: "characters", from: "story" },
+  );
+  // Missing-fact brief questions and corrections remain allowed.
+  assert.equal(
+    checkpointAfterFinish(finished, request(question("audience"))),
+    null,
+  );
+  assert.equal(
+    checkpointAfterFinish(
+      finished,
+      request(question("corrections", ["keep", "change"])),
+    ),
+    null,
+  );
+  // An answer that started a creator change does not count as "finish".
+  assert.equal(
+    checkpointAfterFinish(
+      [{ ...finished[0], change: true }],
+      request(question("style")),
+    ),
+    null,
+  );
+  // Through guardMain: rejected with the clear reason.
+  const res = guardMain(
+    {
+      checkpoint: { answered: finished },
+      checkpointVersion: 1,
+      fence: 1,
+    },
+    {
+      action: "request_human",
+      request_json: JSON.stringify(request(question("characters"))),
+      reason: "r",
+    },
+  );
+  assert.equal(res.action, "rejected");
+  assert.match(res.reason, /do not ask the "characters" checkpoint/);
 });
