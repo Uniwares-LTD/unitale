@@ -36,48 +36,48 @@
     {
       "service": "story-planner",
       "path": "story-planner/workflow.yaml",
-      "sha256": "10ca4b51864e425fc99a74d0ed07b878c246961b39cdf7d0fabcd3d5d3a2e09f",
-      "bytes": 34717,
+      "sha256": "7df92f1fa10317b25257404e6295218ab746d45575d4997bd79cb479771efedc",
+      "bytes": 35049,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "manuscript",
       "path": "manuscript/workflow.yaml",
-      "sha256": "7f100d96f6d6f189e95c920688e0f39ae65e9816f91caa6375ae849f9a321ce3",
-      "bytes": 37354,
+      "sha256": "f3a8f5d3ab5e4aeb869b6ea7545c095505c0d86942462808fc632718b249eb37",
+      "bytes": 37686,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "art-director",
       "path": "art-director/workflow.yaml",
-      "sha256": "cd7fc585b6aa52a7e14478fc767715cffbb78d2907b9873c897fcf49018d897f",
-      "bytes": 34329,
+      "sha256": "b0c83c9b9bd04d0353e16d3f51292bd87e546cbf0f5d7a9f78024316bd37d652",
+      "bytes": 34661,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "page-composer",
       "path": "page-composer/workflow.yaml",
-      "sha256": "fc892b669c9c2f794045e7928f19aad6342ceb36d9d8e767c4192ac0fb06d57d",
-      "bytes": 45837,
+      "sha256": "aa459402a4f86ff944cb6f57a21420539c22decc58f792cd1fa97dfc88de87de",
+      "bytes": 46169,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "image-executor",
       "path": "image-executor/workflow.yaml",
-      "sha256": "af6e48a67dcee2da8fb702aea2539b8e051a4f672ea459af30c6770e12f5d1e4",
-      "bytes": 35127,
+      "sha256": "80e8e047f6d74cb6b08a89346bab7abd553133bc66d105dc55df305aaf25837b",
+      "bytes": 36455,
       "publicationId": null,
       "workflowToolId": null
     },
     {
       "service": "quality-reviewer",
       "path": "quality-reviewer/workflow.yaml",
-      "sha256": "88fd828de9837d9e27e7627c3c41590d127add987df1c88a6ef0887fde318c41",
-      "bytes": 123709,
+      "sha256": "d5e7c4dbd23dd25e812d4a86f0026cef1276a795abb18e41c11eed87c6f1869c",
+      "bytes": 124705,
       "publicationId": null,
       "workflowToolId": null
     }

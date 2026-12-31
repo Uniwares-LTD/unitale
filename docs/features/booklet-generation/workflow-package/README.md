@@ -257,8 +257,11 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   Error, You have no credits remaining. …", with no HTTP status. The plugin gives "Bad Request
   Error" to some server errors too, so that label alone proves nothing. The safety wording was read from the
   Manager's step on staging on 2026-12-31: "[models] Bad Request Error, Invalid prompt: your prompt was flagged as
-  potentially violating our usage policy. …", also with no HTTP status. The other wordings come from the plugin source
-  and the provider's SDK and have not been seen on staging.
+  potentially violating our usage policy. …", also with no HTTP status. All refusal phrases are
+  matched case-insensitively, and `408`/`409`/`5xx` short-circuit to `unknown` before phrase
+  matching. The additional safety phrases (`content_policy_violation`, `moderation_blocked`,
+  `rejected by the safety system`, `violates our content policy`) have not been observed on staging
+  yet. The other wordings come from the plugin source and the provider's SDK and have not been seen on staging.
 - **Typed-change pauses (staging 2026-12-21, inside 0.6.0).** A staging book paused twice: a
   concept that came back `needs_input` was resent as a revise of nothing, and after a story change
   typed at the checkpoint the app refused all other work for good (see the

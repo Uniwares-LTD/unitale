@@ -1527,6 +1527,16 @@ test("a specialist reports a call the provider refused as failed, and any other 
     "[openai] Incorrect model credentials provided, please check and try again. ",
     // The real text of the staging run of 2026-12-31.
     "[models] Bad Request Error, Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting",
+    // Other safety-filter wordings without an HTTP status (matched case-insensitively).
+    "[models] Bad Request Error, CONTENT_POLICY_VIOLATION in input",
+    "[models] Bad Request Error, Request blocked: Moderation_Blocked",
+    "[models] Bad Request Error, Your request was rejected by the safety system as a result of our safety system.",
+    "[models] Bad Request Error, This request violates our Content Policy.",
+    "[models] Bad Request Error, safety system unavailable",
+    "[models] Bad Request Error, Request timed out while checking content policy",
+    "Error code: 500 - {'error': {'message': 'Internal error while checking content policy'}}",
+    "Error code: 503 - Content policy service unavailable",
+    "Error code: 409 - conflict",
     "[models] Bad Request Error, The server had an error while processing your request.",
     "Error code: 500 - {'error': {'code': 'server_error'}}",
     "Error code: 408 - timeout",
@@ -1586,8 +1596,21 @@ test("a specialist reports a call the provider refused as failed, and any other 
     }
   }
   assert.deepEqual(cases.map(providerRefusal).map(Boolean), [
-    ...[true, true, true, true, true, true],
-    ...[false, false, false, false, false, false, false],
+    ...[true, true, true, true, true, true, true, true, true, true],
+    ...[
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ],
   ]);
   // A picture that arrived is never a refusal, whatever the text says.
   assert.equal(
