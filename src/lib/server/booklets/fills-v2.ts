@@ -1246,10 +1246,21 @@ class Filler {
     )
       ensure(bookArtifact("style"));
     if (service === "art-director" && operation === "sample_spec") {
-      // Ensure active character descriptions (e.g. species = dog) reach sample_spec
-      // so the style sample does not misrender a pet or character without them.
+      // Ensure current, non-stale active character descriptions (e.g. species = dog) reach
+      // sample_spec so the style sample does not misrender a pet or character without them.
       const rosterId = bookArtifact("roster")?.currentRevisionId;
-      if (typeof rosterId === "string") await this.load([rosterId]);
+      const descIds = [...this.subjects.values()]
+        .filter((s) => s.kind === "character")
+        .map(
+          (s) =>
+            (s.artifacts ?? []).find(
+              (a: Obj) =>
+                a.kind === "description" &&
+                typeof a.currentRevisionId === "string",
+            )?.currentRevisionId as string | undefined,
+        )
+        .filter((id): id is string => typeof id === "string");
+      await this.load([rosterId, ...descIds]);
       const roster =
         typeof rosterId === "string"
           ? this.read.get(rosterId)?.content
@@ -1262,13 +1273,20 @@ class Filler {
           !roster.subjectIds.includes(subject.id)
         )
           continue;
-        ensure(
-          (subject.artifacts ?? []).find(
-            (a: Obj) =>
-              a.kind === "description" &&
-              typeof a.currentRevisionId === "string",
-          ),
+        const desc = (subject.artifacts ?? []).find(
+          (a: Obj) =>
+            a.kind === "description" && typeof a.currentRevisionId === "string",
         );
+        const row =
+          desc && typeof desc.currentRevisionId === "string"
+            ? this.read.get(desc.currentRevisionId)
+            : undefined;
+        if (
+          row &&
+          madeFromOlder(this.store.production as never, row).length > 0
+        )
+          continue;
+        ensure(desc);
       }
     }
     // Bug A (#251): manuscript:write strips description artifacts from sources (citing

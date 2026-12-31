@@ -4675,6 +4675,14 @@ test("#271: sample_spec includes active character descriptions and skips charact
       ...description,
       name: "Old",
     }),
+    {
+      ...revision("rev-stale-desc", "stale-description", "stale", {
+        ...description,
+        name: "Stale",
+      }),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-0" }],
+    },
+    revision("rev-concept-1", "book-concept", "book", { kind: "concept" }),
   ];
   rows.push(...added);
   const customStore = Object.assign(store(), {
@@ -4685,6 +4693,10 @@ test("#271: sample_spec includes active character descriptions and skips charact
           id: "book",
           kind: "book",
           artifacts: [
+            {
+              ...artifact("book-concept", "concept", "rev-concept-1"),
+              acceptedRevisionId: "rev-concept-1",
+            },
             artifact("book-style", "style", "rev-style"),
             artifact("book-roster", "roster", "rev-roster-sample"),
           ],
@@ -4714,6 +4726,14 @@ test("#271: sample_spec includes active character descriptions and skips charact
           ],
         },
         {
+          id: "stale",
+          kind: "character",
+          label: "Stale",
+          artifacts: [
+            artifact("stale-description", "description", "rev-stale-desc"),
+          ],
+        },
+        {
           id: "sample-1",
           kind: "style-sample",
           artifacts: [artifact("sample-1-spec", "image-spec", "rev-spec")],
@@ -4722,6 +4742,7 @@ test("#271: sample_spec includes active character descriptions and skips charact
     },
   });
   try {
+    (added[0].content as any).subjectIds.push("stale");
     const filled = await fillAction(
       "service",
       {
@@ -4738,6 +4759,8 @@ test("#271: sample_spec includes active character descriptions and skips charact
     assert.ok(sourceIds.includes("leo-description"));
     assert.ok(sourceIds.includes("sam-description"));
     assert.ok(!sourceIds.includes("old-description"));
+    assert.ok(!sourceIds.includes("stale-description"));
+    assert.ok(!sourceIds.includes("book-roster"));
   } finally {
     for (const row of added) rows.splice(rows.indexOf(row), 1);
   }
