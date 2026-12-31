@@ -239,6 +239,11 @@ export function withoutSiblingSources<T extends { artifactId: string }>(
   );
 }
 
+/** The refusals below that say the work sent is already made and accepted: nothing is
+ * left to do for its targets. The exchange reads it to keep them off the undrawn list. */
+export const finishedWork =
+  /already made this|^(Refused \w+: )?Continue to the next open step:/;
+
 /** A correction task's identity: the production, the work's service, operation and targets, and the funding. */
 export function correctionRootOf(
   productionId: string,

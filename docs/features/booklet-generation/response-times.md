@@ -233,7 +233,17 @@ Made by the product owner on 2026-12-11, after the review:
   `characters` checkpoint, the app stores it for the whole book (`checkpoint.finish`) and
   refuses later `story`/`style`/`characters` checkpoints and multi-sample `styles` parts
   until the creator starts a later change (which clears `checkpoint.finish`). That carries
-  out the creator's own command, like Continue; the app still does not decide what to ask. See
+  out the creator's own command, like Continue; the app still does not decide what to ask.
+  **Boundary, 2026-12-31 (owner, Uniwares-LTD/unitale#455):** the Manager decides what to ask,
+  when and in which order, and chooses the next step. The app owns saved facts and enforces only
+  these named limits on questions and story work: the creator's finish choice, and the child's
+  age. The Manager asks for the age; the app refuses paid story work until an age, a clear
+  description of the child, or "prefer not to say" is recorded. After a creator's change, the app
+  names what is out of date and the next step; the Manager sends it. Adding a limit to this list
+  needs the owner's decision. The facts are worked out from the saved records, not kept as a
+  second copy. Built so far: the finish choice, and the next revision when work was made from an
+  older version (`reviseNext`). Not built: the age limit, and naming every next step after a
+  change. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
   [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 - **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).

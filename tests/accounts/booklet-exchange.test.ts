@@ -6289,7 +6289,24 @@ test("booklet exchange", async (t) => {
           const afterBudget = await checkpoint();
           assert.equal(afterBudget.pictures, undefined);
           assert.deepEqual(afterBudget.undrawn, ["q5-sample"]);
-          const rest = await prepare("queue-budget-rest", ["q5"]);
+          // Named by its artifact, as the Manager did on staging, it still leaves the list (#455).
+          const rest = await exchange({
+            fence: await fenceNow(),
+            decision: {
+              reason: "Draw the rest.",
+              actions: [
+                {
+                  action: "service",
+                  final: true,
+                  service: "image-executor",
+                  operation: "prepare",
+                  callId: "queue-budget-rest",
+                  items: [{ targetId: "q5-output" }],
+                  sources: ["q5-spec"],
+                },
+              ],
+            },
+          });
           assert.equal(rest.refusal, null, brief(rest));
           assert.equal(JSON.parse(rest.request).operation, "generate");
           assert.equal((await checkpoint()).undrawn, undefined);
@@ -6298,11 +6315,94 @@ test("booklet exchange", async (t) => {
             [1, 1],
           );
           await passed(await drawn(rest, served));
+          // 7b. A picture that is already saved is never listed undrawn (#455, staging
+          // 2026-12-31: the app listed finished pictures, the Manager sent them again and
+          // the book paused). q4 is saved and q5 accepted.
+          const resend = async (
+            callId: string,
+            targets: string[],
+            undrawn: string[] | null,
+            extra: Record<string, unknown> = {},
+            feedback?: string,
+          ) => {
+            // Each case stands alone: three refusals in a row would pause the book.
+            await db.collection("bookletProductions").updateOne(
+              { _id: "production" as never },
+              {
+                $unset: {
+                  "checkpoint.refusals": "",
+                  "checkpoint.lastResult": "",
+                  ...(undrawn ? {} : { "checkpoint.undrawn": "" }),
+                },
+                ...(undrawn ? { $set: { "checkpoint.undrawn": undrawn } } : {}),
+              },
+            );
+            const reply = await exchange({
+              fence: await fenceNow(),
+              decision: {
+                reason: "Draw the samples.",
+                actions: [
+                  {
+                    action: "service",
+                    final: true,
+                    service: "image-executor",
+                    operation: "prepare",
+                    callId,
+                    ...extra,
+                    items: targets.map((targetId) => ({
+                      targetId,
+                      ...(feedback ? { feedback } : {}),
+                    })),
+                    sources: [],
+                  },
+                ],
+              },
+            });
+            assert.ok(reply.refusal, brief(reply));
+            return {
+              reason: String(reply.refusal.reason),
+              undrawn: (await checkpoint()).undrawn,
+            };
+          };
+          const both = ["q4-sample", "q5-sample"];
+          const revise = { intent: "revise" };
+          // Sent again as new work, together or alone, by subject or artifact ID; a list
+          // left stale by an earlier version clears.
+          assert.equal(
+            (await resend("done-both", both, null)).undrawn,
+            undefined,
+          );
+          assert.equal(
+            (await resend("done-stale", both, both)).undrawn,
+            undefined,
+          );
+          assert.deepEqual(
+            (await resend("done-one", ["q4-output"], both)).undrawn,
+            ["q5-sample"],
+          );
+          // Sent to be made again and refused for its form: still to draw.
+          const formless = await resend("again-formless", both, null, revise);
+          assert.match(formless.reason, /feedback/);
+          assert.deepEqual(formless.undrawn, both);
+          // Sent to be made again when that is already done and accepted: finished.
+          const made = await resend(
+            "again-made",
+            ["q5-sample"],
+            ["q5-sample"],
+            revise,
+            "Make it brighter.",
+          );
+          assert.match(made.reason, /already made this/);
+          assert.equal(made.undrawn, undefined);
+          assert.deepEqual(
+            [await generates("q4"), await generates("q5")],
+            [1, 1],
+          );
           // 8. A queue over its bound is refused before anything runs; a queue of four stays
           // inside the 64 KiB checkpoint: one shared copy of the prepare and each waiting item.
           const oversized = await prepare(
             "queue-oversized",
-            ["q6", "q7", "q1", "q2"],
+            ["q6", "q7", "q10", "q11"],
             (n) => (n ? "note ".repeat(1200) : null),
           );
           assert.match(
@@ -6317,7 +6417,7 @@ test("booklet exchange", async (t) => {
           const big = (n: number) => (n ? "note ".repeat(900) : null);
           const four = await prepare(
             "queue-four",
-            ["q6", "q7", "q1", "q2"],
+            ["q6", "q7", "q10", "q11"],
             big,
           );
           assert.equal(four.refusal, null, brief(four));
@@ -6347,8 +6447,8 @@ test("booklet exchange", async (t) => {
           assert.equal(moved.pictures, undefined);
           assert.deepEqual(moved.undrawn, [
             "q7-sample",
-            "q1-sample",
-            "q2-sample",
+            "q10-sample",
+            "q11-sample",
           ]);
           // The Manager never reads the queue itself, only what is left undrawn.
           const view = JSON.parse(q6.context || "{}").checkpoint ?? {};
@@ -6411,8 +6511,8 @@ test("booklet exchange", async (t) => {
           assert.equal(capEnded.pictures, undefined);
           assert.deepEqual(capEnded.undrawn, [
             "q7-sample",
-            "q1-sample",
-            "q2-sample",
+            "q10-sample",
+            "q11-sample",
             "q9-sample",
           ]);
           assert.equal(await generates("q9"), 0);
@@ -6438,16 +6538,16 @@ test("booklet exchange", async (t) => {
           assert.notEqual(unfilled.refusal, null, brief(unfilled));
           assert.deepEqual((await checkpoint()).undrawn, [
             "q7-sample",
-            "q1-sample",
-            "q2-sample",
+            "q10-sample",
+            "q11-sample",
             "q9-sample",
           ]);
           // 10. A picture the store refuses to keep pauses mid-queue: it is drawn, so only the
           // pictures after it are listed, beside the earlier ones not sent again.
-          const failing = await prepare("queue-kept", ["q7", "q1"]);
+          const failing = await prepare("queue-kept", ["q7", "q10"]);
           assert.equal(failing.refusal, null, brief(failing));
           assert.deepEqual((await checkpoint()).undrawn, [
-            "q2-sample",
+            "q11-sample",
             "q9-sample",
           ]);
           const refusedKeep = await drawn(failing, resized);
@@ -6459,9 +6559,9 @@ test("booklet exchange", async (t) => {
           const kept = await checkpoint();
           assert.equal(kept.pictures, undefined);
           assert.deepEqual(kept.undrawn, [
-            "q2-sample",
+            "q11-sample",
             "q9-sample",
-            "q1-sample",
+            "q10-sample",
           ]);
           assert.equal(await generates("q7"), 1);
           // 11. A result a LATER Run takes up: the review of the picture before is accepted,

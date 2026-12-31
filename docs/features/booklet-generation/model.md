@@ -623,7 +623,8 @@ counters in the opaque checkpoint as revision 29's `consume` node does, and adds
 `final` and `review` to `pending` for the review chain. A prepare of several pictures
 (K11) keeps the ones not yet drawn as `pictures` (`runId`, `current`, `drawn`, `shared`,
 `queue`) in the same checkpoint, and when the queue ends early it leaves the targets never
-drawn as `undrawn`. Pictures side by side (K12) are kept as `lanes` (`items`, each with its
+drawn as `undrawn`, by subject ID. A subject with a saved picture is listed only when it was
+sent to be made again and that is not done yet (#455). Pictures side by side (K12) are kept as `lanes` (`items`, each with its
 `lane`, whether it is `open`, and its own `pending`; `held`, a pause, and `refused`, a refusal,
 both kept until every result is in) and `laneUse` (`runId`, `nodes`). These are
 existing fields with new values, so the JSON example and both diagrams are unchanged.

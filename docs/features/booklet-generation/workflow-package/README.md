@@ -210,7 +210,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   pause, the time budget, a new decision or a new Run ends the queue (a stop takes no step
   and leaves it to the next Run). The Manager's context then lists as `checkpoint.undrawn`
   only the pictures whose Generate never ran or was refused, and the prompt tells it to send
-  them again; a drawn picture is never listed, so it is never paid for twice. One prepare
+  them again; a drawn picture is never listed, so it is never paid for twice. The list holds
+  subject IDs, whichever ID the Manager named, and a picture already saved stays on it only
+  while a change or correction of it was refused and is still to do (#455). One prepare
   never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
   Generate, retention, save and review, so cost per picture is unchanged.
 - **Page references (K10).** For a page the app adds the layout and the reference pictures of
@@ -363,6 +365,8 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for the whole book and refuses later `story`/`style`/`characters` checkpoints and multi-sample
   `styles` parts until a later creator change clears it. This carries out the creator's own command
   (like Continue); the app still does not decide what to ask.
+  The app enforces only the limits D22 names (the finish choice and, once built, the child's age);
+  another one needs the owner's decision.
   One exception, decided on [#251](https://github.com/Uniwares-LTD/unitale/issues/251): when an item's
   corrections are used up, the app refuses another one with "Ask the creator what to do with this
   item". The refusal names the way out of a dead end; the prompt still writes and sends the
