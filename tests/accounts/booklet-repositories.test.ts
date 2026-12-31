@@ -5251,9 +5251,9 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Save the existing result first: prep-once \(succeeded\) has no saved revision yet\. Do not repeat this request\./,
+              /Save the existing result first: prep-once \(succeeded\) has no saved revision yet; do not repeat this request\./,
             );
-            assert.doesNotMatch(msg, /Move on|read_document/);
+            assert.doesNotMatch(msg, /Continue|read_document/);
             return true;
           },
         );
@@ -5287,13 +5287,89 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\) for story-v2, which is not yet accepted\. Move to review or acceptance for that work instead of repeating this request\./,
+              /Review or accept the existing result: prep-once \(succeeded\) already ran for story-v2, not yet accepted; do not repeat this request\./,
             );
-            assert.doesNotMatch(msg, /read_document|Move on/);
+            assert.doesNotMatch(msg, /read_document|Continue/);
             return true;
           },
         );
-        // Accepted current version FROM prep-once -> safe to say "Move on".
+        // Normal revise on top of an older accepted revision (v1 accepted, v2 saved from prep-once, not yet accepted) -> pending, NOT replaced!
+        const oldRev = (await f.db
+          .collection("bookletRevisions")
+          .findOne({ _id: f.source.revisionId as never }))!;
+        const oldOrdinal = Number(oldRev.ordinal ?? 1);
+        await f.db.collection("bookletRevisions").insertOne({
+          ...oldRev,
+          _id: "older-accepted-rev" as never,
+          ordinal: oldOrdinal - 1,
+          provenance: { ...oldRev.provenance, operationId: "older-op" },
+        });
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                "older-accepted-rev",
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-revise-pending",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Review or accept the existing result: prep-once \(succeeded\) already ran for story-v2, not yet accepted; do not repeat this request\./,
+            );
+            assert.doesNotMatch(msg, /replaced by newer accepted/);
+            return true;
+          },
+        );
+        // Saved revision from prep-once, later replaced by a strictly newer accepted revision -> says replaced, not "not yet accepted".
+        await f.db.collection("bookletRevisions").insertOne({
+          ...oldRev,
+          _id: "newer-rev-id" as never,
+          ordinal: oldOrdinal + 1,
+          provenance: { ...oldRev.provenance, operationId: "newer-op" },
+        });
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId": "newer-rev-id",
+              "subjects.$[].artifacts.$[a].currentRevisionId": "newer-rev-id",
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-replaced",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Continue to the next open step: prep-once \(succeeded\) already ran, and replaced by newer accepted: story-v2\./,
+            );
+            assert.doesNotMatch(msg, /not yet accepted/);
+            return true;
+          },
+        );
+        // Accepted current version FROM prep-once -> safe to say "Continue to the next open step".
         await f.db.collection("bookletProductions").updateOne(
           { _id: "production-v2" as never },
           {
@@ -5318,7 +5394,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version from it\. Move on to the next open step in context\./,
+              /Continue to the next open step: prep-once \(succeeded\) already ran, and story-v2 already has an accepted current version from it\./,
             );
             assert.doesNotMatch(msg, /read_document/);
             return true;
@@ -5362,7 +5438,7 @@ test("booklet repositories preserve embedded identities and transactional bounda
             const msg = String((err as Error)?.message ?? "");
             assert.match(
               msg,
-              /Do not repeat this whole request: it already ran as part-once \(partial\) and has unfinished items\. Send new work for only the unfinished targets instead of repeating part-once\./,
+              /Send new work for unfinished targets only: part-once \(partial\) already ran and has unfinished items; do not repeat the whole request\./,
             );
             assert.doesNotMatch(msg, /Move on|read_document/);
             return true;

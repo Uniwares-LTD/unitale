@@ -2089,54 +2089,176 @@ export function bookletRepositoryV2(
               if (["succeeded", "partial"].includes(previous.status)) {
                 if (previous.service === "quality-reviewer")
                   return bookletConflict(
-                    `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`,
+                    `Read the existing result: this exact work already ran as ${previous.callId} (${previous.status}); use it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`,
                   );
                 if (previous.status === "partial")
                   return bookletConflict(
-                    `Do not repeat this whole request: it already ran as ${previous.callId} (partial) and has unfinished items. Send new work for only the unfinished targets instead of repeating ${previous.callId}.`,
+                    `Send new work for unfinished targets only: ${previous.callId} (partial) already ran and has unfinished items; do not repeat the whole request.`,
                   );
+                const opIds = new Set<string>([previous.callId]);
+                if (
+                  previous.service === "image-executor" &&
+                  previous.operation === "prepare"
+                ) {
+                  // Pictures save under the generate call ID derived from prepare.callId,
+                  // or under a later retry's call ID (exchange-generate-retry / retryOf).
+                  // Read generate rows once and walk the retry graph in memory (no retryOf index).
+                  const genId = fingerprint([
+                    "exchange-generate",
+                    previous.callId,
+                  ]);
+                  opIds.add(genId);
+                  const genRows = await work
+                    .find(
+                      {
+                        ownerId: actor.uid,
+                        productionId: p._id,
+                        service: "image-executor",
+                        operation: "generate",
+                      },
+                      { session, projection: { callId: 1, retryOf: 1 } },
+                    )
+                    .toArray();
+                  const byRetryOf = new Map<string, string[]>();
+                  const allIds = new Set<string>();
+                  for (const row of genRows) {
+                    const id = String(row.callId);
+                    allIds.add(id);
+                    if (typeof row.retryOf === "string") {
+                      const list = byRetryOf.get(row.retryOf) ?? [];
+                      list.push(id);
+                      byRetryOf.set(row.retryOf, list);
+                    }
+                  }
+                  const frontier = [genId];
+                  while (frontier.length && opIds.size < 25) {
+                    const cur = frontier.shift()!;
+                    const detRetry = fingerprint([
+                      "exchange-generate-retry",
+                      cur,
+                    ]);
+                    const candidates = [
+                      ...(byRetryOf.get(cur) ?? []),
+                      ...(allIds.has(detRetry) ? [detRetry] : []),
+                    ];
+                    for (const nextId of candidates) {
+                      if (!opIds.has(nextId)) {
+                        opIds.add(nextId);
+                        frontier.push(nextId);
+                      }
+                    }
+                  }
+                }
                 const savedRevs = await revisions
                   .find(
                     {
                       productionId: p._id,
                       ownerId: actor.uid,
-                      "provenance.operationId": previous.callId,
+                      "provenance.operationId": { $in: [...opIds] },
                     },
-                    { session, projection: { _id: 1, artifactId: 1 } },
+                    {
+                      session,
+                      projection: { _id: 1, artifactId: 1, ordinal: 1 },
+                    },
                   )
                   .toArray();
                 if (!savedRevs.length)
                   return bookletConflict(
-                    `Save the existing result first: ${previous.callId} (succeeded) has no saved revision yet. Do not repeat this request.`,
+                    `Save the existing result first: ${previous.callId} (succeeded) has no saved revision yet; do not repeat this request.`,
                   );
-                const savedByArtifact = new Map(
-                  savedRevs.map((r) => [String(r.artifactId), String(r._id)]),
-                );
+                const savedByArtifact = new Map<
+                  string,
+                  { ids: Set<string>; maxOrdinal: number }
+                >();
+                for (const r of savedRevs) {
+                  const key = String(r.artifactId);
+                  const entry = savedByArtifact.get(key) ?? {
+                    ids: new Set<string>(),
+                    maxOrdinal: -1,
+                  };
+                  entry.ids.add(String(r._id));
+                  if (
+                    typeof r.ordinal === "number" &&
+                    r.ordinal > entry.maxOrdinal
+                  )
+                    entry.maxOrdinal = r.ordinal;
+                  savedByArtifact.set(key, entry);
+                }
                 const artifacts = p.subjects.flatMap((s) => s.artifacts);
+                // Fetch accepted revision ordinals only for targets that have a saved revision
+                // from this call and a different acceptedRevisionId (avoids false "replaced"
+                // when revising on top of an older accepted revision).
+                const checkAcceptedIds = value.targetIds
+                  .map((targetId) => {
+                    const art = artifacts.find((a) => a.id === targetId);
+                    const saved = savedByArtifact.get(targetId);
+                    return art &&
+                      saved &&
+                      art.acceptedRevisionId &&
+                      !saved.ids.has(art.acceptedRevisionId)
+                      ? art.acceptedRevisionId
+                      : null;
+                  })
+                  .filter((id): id is string => id !== null);
+                const acceptedOrdinals = new Map<string, number>();
+                if (checkAcceptedIds.length) {
+                  const accDocs = await revisions
+                    .find(
+                      {
+                        productionId: p._id,
+                        ownerId: actor.uid,
+                        _id: { $in: checkAcceptedIds as never },
+                      },
+                      { session, projection: { _id: 1, ordinal: 1 } },
+                    )
+                    .toArray();
+                  for (const doc of accDocs) {
+                    if (typeof doc.ordinal === "number")
+                      acceptedOrdinals.set(String(doc._id), doc.ordinal);
+                  }
+                }
                 const accepted: string[] = [];
+                const replaced: string[] = [];
                 const pending: string[] = [];
                 for (const targetId of value.targetIds) {
                   const art = artifacts.find((a) => a.id === targetId);
-                  const savedRevId = savedByArtifact.get(targetId);
+                  const saved = savedByArtifact.get(targetId);
                   if (
                     art &&
-                    savedRevId &&
-                    art.acceptedRevisionId === savedRevId &&
-                    art.currentRevisionId === savedRevId
+                    art.acceptedRevisionId &&
+                    saved?.ids.has(art.acceptedRevisionId) &&
+                    art.currentRevisionId === art.acceptedRevisionId
                   )
                     accepted.push(targetId);
+                  else if (
+                    art &&
+                    saved &&
+                    art.acceptedRevisionId &&
+                    !saved.ids.has(art.acceptedRevisionId) &&
+                    (acceptedOrdinals.get(art.acceptedRevisionId) ?? -1) >
+                      saved.maxOrdinal
+                  )
+                    replaced.push(targetId);
                   else pending.push(targetId);
                 }
-                if (accepted.length && !pending.length)
+                const summary = [
+                  ...(accepted.length
+                    ? [`accepted current from it: ${accepted.join(", ")}`]
+                    : []),
+                  ...(replaced.length
+                    ? [`replaced by newer accepted: ${replaced.join(", ")}`]
+                    : []),
+                ].join("; ");
+                if (!pending.length && (accepted.length || replaced.length))
                   return bookletConflict(
-                    `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"} from it. Move on to the next open step in context.`,
+                    `Continue to the next open step: ${previous.callId} (succeeded) already ran, and ${accepted.length && !replaced.length ? `${accepted.join(", ")} already ${accepted.length === 1 ? "has an accepted current version" : "have accepted current versions"} from it` : summary}.`,
                   );
-                if (accepted.length && pending.length)
+                if (pending.length && (accepted.length || replaced.length))
                   return bookletConflict(
-                    `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded). Accepted from it: ${accepted.join(", ")}. Still awaiting save, review, or acceptance: ${pending.join(", ")}. Handle the pending target(s) instead of repeating this request.`,
+                    `Read the pending targets before continuing: ${previous.callId} (succeeded) already ran; ${summary}. Pending save, review, or acceptance: ${pending.join(", ")}.`,
                   );
                 return bookletConflict(
-                  `Do not repeat this request: this exact work already ran as ${previous.callId} (succeeded)${pending.length ? ` for ${pending.join(", ")}, which ${pending.length === 1 ? "is" : "are"} not yet accepted` : ""}. Move to review or acceptance for that work instead of repeating this request.`,
+                  `Review or accept the existing result: ${previous.callId} (succeeded) already ran for ${pending.length ? pending.join(", ") : "its targets"}, not yet accepted; do not repeat this request.`,
                 );
               }
               return bookletConflict(
