@@ -1245,6 +1245,50 @@ class Filler {
       ["sample_spec", "character_spec", "location_spec"].includes(operation)
     )
       ensure(bookArtifact("style"));
+    if (service === "art-director" && operation === "sample_spec") {
+      // Ensure current, non-stale active character descriptions (e.g. species = dog) reach
+      // sample_spec so the style sample does not misrender a pet or character without them.
+      const rosterId = bookArtifact("roster")?.currentRevisionId;
+      const descIds = [...this.subjects.values()]
+        .filter((s) => s.kind === "character")
+        .map(
+          (s) =>
+            (s.artifacts ?? []).find(
+              (a: Obj) =>
+                a.kind === "description" &&
+                typeof a.currentRevisionId === "string",
+            )?.currentRevisionId as string | undefined,
+        )
+        .filter((id): id is string => typeof id === "string");
+      await this.load([rosterId, ...descIds]);
+      const roster =
+        typeof rosterId === "string"
+          ? this.read.get(rosterId)?.content
+          : undefined;
+      for (const subject of this.subjects.values()) {
+        if (subject.kind !== "character") continue;
+        if (
+          isObj(roster) &&
+          Array.isArray(roster.subjectIds) &&
+          !roster.subjectIds.includes(subject.id)
+        )
+          continue;
+        const desc = (subject.artifacts ?? []).find(
+          (a: Obj) =>
+            a.kind === "description" && typeof a.currentRevisionId === "string",
+        );
+        const row =
+          desc && typeof desc.currentRevisionId === "string"
+            ? this.read.get(desc.currentRevisionId)
+            : undefined;
+        if (
+          row &&
+          madeFromOlder(this.store.production as never, row).length > 0
+        )
+          continue;
+        ensure(desc);
+      }
+    }
     // Bug A (#251): manuscript:write strips description artifacts from sources (citing
     // descriptions would create a mutual madeFromOlder cycle with reconcile_*). Pass
     // all characters/locations (with label, name, and current description unless stale) in
@@ -2395,6 +2439,91 @@ class Filler {
       if (part.type === "synopsis" && content.kind === "concept") {
         part.title = text(content.title, 160) ?? part.title;
         part.body = text(content.premise, 6000) ?? part.body;
+      }
+    }
+    // On a "characters" checkpoint that shows pictures, auto-add any active character's
+    // missing current reference picture (up to the 20-part turn limit) instead of refusing,
+    // so a redrawn character (accepted or current) is never omitted from creator approval.
+    const asksCharacters = parts.some(
+      (part) =>
+        isObj(part) && part.type === "question" && part.id === "characters",
+    );
+    const imageParts = parts.filter(
+      (part) => isObj(part) && part.type === "image",
+    );
+    if (asksCharacters && imageParts.length > 0 && parts.length < 20) {
+      const book = [...this.subjects.values()].find((s) => s.kind === "book");
+      const rosterId = (book?.artifacts ?? []).find(
+        (a: Obj) =>
+          a.kind === "roster" && typeof a.currentRevisionId === "string",
+      )?.currentRevisionId;
+      const refs: { subject: Obj; artifact: Obj; revisionId: string }[] = [];
+      for (const subject of this.subjects.values()) {
+        if (subject.kind !== "character") continue;
+        for (const artifact of subject.artifacts ?? []) {
+          if (artifact.kind !== "reference") continue;
+          const revisionId =
+            typeof artifact.currentRevisionId === "string"
+              ? artifact.currentRevisionId
+              : typeof artifact.acceptedRevisionId === "string"
+                ? artifact.acceptedRevisionId
+                : null;
+          if (revisionId) refs.push({ subject, artifact, revisionId });
+        }
+      }
+      await this.load([
+        ...(typeof rosterId === "string" ? [rosterId] : []),
+        ...refs.map((r) => r.revisionId),
+      ]);
+      const roster =
+        typeof rosterId === "string"
+          ? this.read.get(rosterId)?.content
+          : undefined;
+      const shown = new Set<string>();
+      for (const part of imageParts) {
+        if (isObj(part.target) && typeof part.target.artifactId === "string")
+          shown.add(part.target.artifactId);
+      }
+      const added: Obj[] = [];
+      for (const { subject, artifact, revisionId } of refs) {
+        if (parts.length + added.length >= 20) break;
+        if (
+          isObj(roster) &&
+          Array.isArray(roster.subjectIds) &&
+          !roster.subjectIds.includes(subject.id)
+        )
+          continue;
+        if (shown.has(String(artifact.id))) continue;
+        const row = this.read.get(revisionId);
+        if (!row || !Array.isArray(row.assets) || row.assets.length !== 1)
+          continue;
+        const target = {
+          artifactId: String(artifact.id),
+          revisionId: String(row._id),
+          contentHash: String(row.contentHash),
+        };
+        added.push({
+          type: "image",
+          target,
+          assetId: String(row.assets[0].assetId),
+          alt: String(subject.label ?? subject.id).slice(0, 300),
+        });
+        if (
+          !tuples.some(
+            (t) =>
+              t.artifactId === target.artifactId &&
+              t.revisionId === target.revisionId,
+          )
+        )
+          tuples.push(target);
+        shown.add(target.artifactId);
+      }
+      if (added.length > 0) {
+        const qAt = parts.findIndex(
+          (part) =>
+            isObj(part) && part.type === "question" && part.id === "characters",
+        );
+        parts.splice(qAt >= 0 ? qAt : parts.length, 0, ...added);
       }
     }
     args.targets = tuples;

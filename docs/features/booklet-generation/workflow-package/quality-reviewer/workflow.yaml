@@ -606,9 +606,12 @@ workflow:
                 # An answer with one of these HTTP codes made nothing. A timeout, 408, 409 or 5xx proves nothing.
                 text = error if isinstance(error, str) else ""
                 # Dify's "Bad Request Error" alone also covers some server errors, so it is not used.
+                if re.search(r"\bError code: (408|409|5\d\d)\b", text):
+                    return None
                 code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
-                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials")]
-                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in text), None)
+                lower = text.lower()
+                words = [("you have no credits remaining", "no credit"), ("you exceeded your current quota", "no credit"), ("] rate limit error,", "rate limit"), ("incorrect model credentials provided", "credentials"), ("your prompt was flagged as potentially violating our usage policy", "safety filter"), ("content_policy_violation", "safety filter"), ("moderation_blocked", "safety filter"), ("rejected by the safety system", "safety filter"), ("violates our content policy", "safety filter")]
+                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in lower), None)
                 if not detail:
                     return None
                 name = re.search(r"['\"]code['\"]: ['\"]([a-z0-9_]{1,60})['\"]", text)
@@ -1104,9 +1107,12 @@ workflow:
                 # An answer with one of these HTTP codes made nothing. A timeout, 408, 409 or 5xx proves nothing.
                 text = error if isinstance(error, str) else ""
                 # Dify's "Bad Request Error" alone also covers some server errors, so it is not used.
+                if re.search(r"\bError code: (408|409|5\d\d)\b", text):
+                    return None
                 code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
-                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials")]
-                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in text), None)
+                lower = text.lower()
+                words = [("you have no credits remaining", "no credit"), ("you exceeded your current quota", "no credit"), ("] rate limit error,", "rate limit"), ("incorrect model credentials provided", "credentials"), ("your prompt was flagged as potentially violating our usage policy", "safety filter"), ("content_policy_violation", "safety filter"), ("moderation_blocked", "safety filter"), ("rejected by the safety system", "safety filter"), ("violates our content policy", "safety filter")]
+                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in lower), None)
                 if not detail:
                     return None
                 name = re.search(r"['\"]code['\"]: ['\"]([a-z0-9_]{1,60})['\"]", text)
@@ -1581,9 +1587,12 @@ workflow:
                 # An answer with one of these HTTP codes made nothing. A timeout, 408, 409 or 5xx proves nothing.
                 text = error if isinstance(error, str) else ""
                 # Dify's "Bad Request Error" alone also covers some server errors, so it is not used.
+                if re.search(r"\bError code: (408|409|5\d\d)\b", text):
+                    return None
                 code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
-                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials")]
-                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in text), None)
+                lower = text.lower()
+                words = [("you have no credits remaining", "no credit"), ("you exceeded your current quota", "no credit"), ("] rate limit error,", "rate limit"), ("incorrect model credentials provided", "credentials"), ("your prompt was flagged as potentially violating our usage policy", "safety filter"), ("content_policy_violation", "safety filter"), ("moderation_blocked", "safety filter"), ("rejected by the safety system", "safety filter"), ("violates our content policy", "safety filter")]
+                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in lower), None)
                 if not detail:
                     return None
                 name = re.search(r"['\"]code['\"]: ['\"]([a-z0-9_]{1,60})['\"]", text)

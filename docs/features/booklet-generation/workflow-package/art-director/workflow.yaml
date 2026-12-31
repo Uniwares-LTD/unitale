@@ -167,7 +167,7 @@ workflow:
                 Return exactly one result item for each requested itemId. Missing facts return needs_input and limitations. Never put null inside required text or arrays.
                 constraints.creatorAnswers lists the creator's answers to earlier questions, oldest first. Where one conflicts with constraints.brief, the concept, the outline or the description, the latest answer wins for what its question asked; package counts and these rules still apply. Follow it and do not return needs_input for that conflict.
                 style: Develop coherent visual direction, a reusable style module, native lettering/bubble direction and exclusions from story, manuscript and preferences. Respect language and RTL. This operation produces style only; no pixels or fixed sample count.
-                sample_spec: Describe the explicitly targeted style sample's purpose, visual composition and required features using the selected immutable style and story sources. Package styleSamples governs the number Manager requests, not an instruction to invent sibling targets.
+                sample_spec: Describe the explicitly targeted style sample's purpose, visual composition and required features using the selected immutable style and story sources. When depicting any character, honor their species and established facts from the supplied descriptions. Package styleSamples governs the number Manager requests, not an instruction to invent sibling targets.
                 character_spec: Develop the selected character reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself, except any exact statement you list in supersededFacts; add only your own design choices there. Fill open appearance details as proposed design choices; absent clothing facts are not a prohibition. Choose useful reference views/expressions for this scope, not a fixed number. Contradictory feedback returns needs_input for clarification or upstream revision.
                 location_spec: Develop the selected location reference specification. The workflow puts every established fact and continuity constraint of the supplied description into requiredFeatures itself, except any exact statement you list in supersededFacts; add only your own design choices there. Use an overview and supporting views when useful for continuity; avoid fixed view counts or invented stable subjects.
                 Output contract, checked by workflow code; an item that breaks a rule is returned as failed, so follow it exactly.
@@ -503,9 +503,12 @@ workflow:
                 # An answer with one of these HTTP codes made nothing. A timeout, 408, 409 or 5xx proves nothing.
                 text = error if isinstance(error, str) else ""
                 # Dify's "Bad Request Error" alone also covers some server errors, so it is not used.
+                if re.search(r"\bError code: (408|409|5\d\d)\b", text):
+                    return None
                 code = re.search(r"\bError code: (400|401|403|404|413|422|429)\b", text)
-                words = [("You have no credits remaining", "no credit"), ("You exceeded your current quota", "no credit"), ("] Rate Limit Error,", "rate limit"), ("Incorrect model credentials provided", "credentials")]
-                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in text), None)
+                lower = text.lower()
+                words = [("you have no credits remaining", "no credit"), ("you exceeded your current quota", "no credit"), ("] rate limit error,", "rate limit"), ("incorrect model credentials provided", "credentials"), ("your prompt was flagged as potentially violating our usage policy", "safety filter"), ("content_policy_violation", "safety filter"), ("moderation_blocked", "safety filter"), ("rejected by the safety system", "safety filter"), ("violates our content policy", "safety filter")]
+                detail = "HTTP " + code.group(1) if code else next((name for phrase, name in words if phrase in lower), None)
                 if not detail:
                     return None
                 name = re.search(r"['\"]code['\"]: ['\"]([a-z0-9_]{1,60})['\"]", text)

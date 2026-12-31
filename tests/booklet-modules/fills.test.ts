@@ -4655,3 +4655,256 @@ test("#251: a retry of the same request reads the failed call's sources, whateve
   const older = [tuple("rev-layout"), tuple("rev-style-0")];
   assert.deepEqual(await sourcesOf({}, { sources: older }), sent);
 });
+
+test("#271: characters checkpoint with images auto-adds missing active character pictures (including unaccepted redraws)", async () => {
+  const withAsset = (row: any, assetId: string) => ({
+    ...row,
+    assets: [{ assetId, sha256: "0".repeat(64) }],
+  });
+  const added = [
+    revision("rev-roster-chars", "book-roster", "book", {
+      kind: "roster",
+      subjectIds: ["leo", "mira", "unaccepted"],
+    }),
+    withAsset(
+      revision("rev-leo-ref", "leo-reference", "leo", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-leo",
+    ),
+    withAsset(
+      revision("rev-mira-ref-old", "mira-reference", "mira", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-mira-old",
+    ),
+    withAsset(
+      revision("rev-mira-ref", "mira-reference", "mira", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-mira-new",
+    ),
+    withAsset(
+      revision("rev-unaccepted-ref", "unaccepted-reference", "unaccepted", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-unacc",
+    ),
+    withAsset(
+      revision("rev-old-ref", "old-reference", "old", {
+        kind: "reference",
+        role: "character",
+      }),
+      "asset-old",
+    ),
+  ];
+  rows.push(...added);
+  const ref = (id: string, rev: string, acceptedRev: string | null = rev) => ({
+    ...artifact(id, "reference", rev),
+    ...(acceptedRev ? { acceptedRevisionId: acceptedRev } : {}),
+  });
+  const customStore = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: [
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [artifact("book-roster", "roster", "rev-roster-chars")],
+        },
+        {
+          id: "leo",
+          kind: "character",
+          label: "Leo",
+          artifacts: [ref("leo-reference", "rev-leo-ref")],
+        },
+        {
+          id: "mira",
+          kind: "character",
+          label: "Mira",
+          artifacts: [
+            ref("mira-reference", "rev-mira-ref", "rev-mira-ref-old"),
+          ],
+        },
+        {
+          id: "unaccepted",
+          kind: "character",
+          label: "PendingChar",
+          artifacts: [ref("unaccepted-reference", "rev-unaccepted-ref", null)],
+        },
+        {
+          id: "old",
+          kind: "character",
+          label: "Old",
+          artifacts: [ref("old-reference", "rev-old-ref")],
+        },
+      ],
+    },
+  });
+  const ask = (parts: any[]) =>
+    fillAction(
+      "request_human",
+      {
+        question: "Do these character references look right?",
+        turn: {
+          version: 1,
+          parts: [
+            ...parts,
+            {
+              type: "question",
+              id: "characters",
+              kind: "single",
+              prompt: "Do these look right?",
+              options: [{ id: "continue", label: "Looks good" }],
+              freeText: true,
+            },
+          ],
+        },
+      },
+      customStore,
+    );
+  try {
+    // Missing Mira (with newer current redraw than accepted) + unaccepted character are auto-added; retired "old" is skipped.
+    const filled = await ask([
+      {
+        type: "image",
+        target: "leo-reference",
+        assetId: "asset-leo",
+        alt: "Leo",
+      },
+    ]);
+    const imgs = filled.turn.parts.filter((p: any) => p.type === "image");
+    assert.deepEqual(
+      imgs.map((p: any) => [
+        p.target.artifactId,
+        p.target.revisionId,
+        p.assetId,
+      ]),
+      [
+        ["leo-reference", "rev-leo-ref", "asset-leo"],
+        ["mira-reference", "rev-mira-ref", "asset-mira-new"],
+        ["unaccepted-reference", "rev-unaccepted-ref", "asset-unacc"],
+      ],
+    );
+    assert.equal(filled.turn.parts.at(-1).type, "question");
+    // Text-only question with id "characters" (no image parts) stays untouched.
+    const textOnly = await ask([]);
+    assert.equal(textOnly.targets.length, 0);
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});
+
+test("#271: sample_spec includes active character descriptions and skips characters removed from the roster", async () => {
+  const added = [
+    revision("rev-roster-sample", "book-roster", "book", {
+      kind: "roster",
+      subjectIds: ["leo", "sam"],
+    }),
+    revision("rev-leo-desc", "leo-description", "leo", {
+      ...description,
+      name: "Leo",
+    }),
+    revision("rev-sam-desc", "sam-description", "sam", {
+      ...description,
+      name: "Sam",
+      establishedFacts: ["Sam is a small brown dog."],
+    }),
+    revision("rev-retired-desc", "old-description", "old", {
+      ...description,
+      name: "Old",
+    }),
+    {
+      ...revision("rev-stale-desc", "stale-description", "stale", {
+        ...description,
+        name: "Stale",
+      }),
+      sources: [{ artifactId: "book-concept", revisionId: "rev-concept-0" }],
+    },
+    revision("rev-concept-1", "book-concept", "book", { kind: "concept" }),
+  ];
+  rows.push(...added);
+  const customStore = Object.assign(store(), {
+    production: {
+      ...production,
+      subjects: [
+        {
+          id: "book",
+          kind: "book",
+          artifacts: [
+            {
+              ...artifact("book-concept", "concept", "rev-concept-1"),
+              acceptedRevisionId: "rev-concept-1",
+            },
+            artifact("book-style", "style", "rev-style"),
+            artifact("book-roster", "roster", "rev-roster-sample"),
+          ],
+        },
+        {
+          id: "leo",
+          kind: "character",
+          label: "Leo",
+          artifacts: [
+            artifact("leo-description", "description", "rev-leo-desc"),
+          ],
+        },
+        {
+          id: "sam",
+          kind: "character",
+          label: "Sam",
+          artifacts: [
+            artifact("sam-description", "description", "rev-sam-desc"),
+          ],
+        },
+        {
+          id: "old",
+          kind: "character",
+          label: "Old",
+          artifacts: [
+            artifact("old-description", "description", "rev-retired-desc"),
+          ],
+        },
+        {
+          id: "stale",
+          kind: "character",
+          label: "Stale",
+          artifacts: [
+            artifact("stale-description", "description", "rev-stale-desc"),
+          ],
+        },
+        {
+          id: "sample-1",
+          kind: "style-sample",
+          artifacts: [artifact("sample-1-spec", "image-spec", "rev-spec")],
+        },
+      ],
+    },
+  });
+  try {
+    (added[0].content as any).subjectIds.push("stale");
+    const filled = await fillAction(
+      "service",
+      {
+        service: "art-director",
+        callId: "sample-spec-1",
+        operation: "sample_spec",
+        items: [{ targetId: "sample-1" }],
+        sources: [],
+      },
+      customStore,
+    );
+    const sourceIds = filled.sources.map((s: any) => s.artifactId);
+    assert.ok(sourceIds.includes("book-style"));
+    assert.ok(sourceIds.includes("leo-description"));
+    assert.ok(sourceIds.includes("sam-description"));
+    assert.ok(!sourceIds.includes("old-description"));
+    assert.ok(!sourceIds.includes("stale-description"));
+    assert.ok(!sourceIds.includes("book-roster"));
+  } finally {
+    for (const row of added) rows.splice(rows.indexOf(row), 1);
+  }
+});

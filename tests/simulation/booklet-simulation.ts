@@ -1548,7 +1548,7 @@ export function followRules(
       (a: any) => a.id === id || a.choices?.includes("finish"),
     ) ||
     !(plan.checkpoints ?? []).includes(id);
-  const ask = (id: string, part: object) =>
+  const ask = (id: string, ...shown: object[]) =>
     act("Show the checkpoint.", {
       action: "request_human",
       question: "Is this right?",
@@ -1556,7 +1556,7 @@ export function followRules(
       turn: {
         version: 1,
         parts: [
-          part,
+          ...shown,
           {
             type: "question",
             id,
@@ -1648,17 +1648,23 @@ export function followRules(
   }
   if (!answered("characters") && !context.stageLocks.references) {
     // "{type:"image",target,assetId,alt}": the ID is only in the picture's own text.
-    const target = people[0].id + "-picture";
-    const assetId: string | undefined =
-      context.contents[target]?.assetId ??
-      /"assetId":"([^"]+)"/.exec(context.contents[target]?.excerpt ?? "")?.[1];
-    if (!assetId) return pause("No asset ID to show the picture: " + target);
-    return ask("characters", {
-      type: "image",
-      target,
-      assetId,
-      alt: "The character",
-    });
+    const shown: object[] = [];
+    for (const c of people.filter((p) => p.kind === "character")) {
+      const target = c.id + "-picture";
+      const assetId: string | undefined =
+        context.contents[target]?.assetId ??
+        /"assetId":"([^"]+)"/.exec(
+          context.contents[target]?.excerpt ?? "",
+        )?.[1];
+      if (!assetId) return pause("No asset ID to show the picture: " + target);
+      shown.push({
+        type: "image",
+        target,
+        assetId,
+        alt: c.name,
+      });
+    }
+    return ask("characters", ...shown);
   }
   const pages = Array.from({ length: plan.pages }, (_, i) => ({
     id: "page-" + (i + 1),
