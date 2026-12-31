@@ -7,7 +7,11 @@ import type { RegisteredTool, ToolContext } from "../mcp/tools";
 import { refusalReason } from "../mcp/refusal";
 import { canonical, fingerprint } from "../foundation/canonical";
 import { bookletContext, bookletConflict } from "./context";
-import { bookletRepositoryV2, correctionRootOf } from "./repository-v2";
+import {
+  bookletRepositoryV2,
+  correctionRootOf,
+  finishedWork,
+} from "./repository-v2";
 import { originId } from "./call-origins";
 import { aiModesId } from "./ai-modes";
 import { signalBooklet } from "./signals";
@@ -1563,7 +1567,7 @@ export function bookletExchangeToolV2(deps: {
           outcomes.push({ action: "childResult", status: "ok", result: saved });
           // K12: only accepted pictures start the queued ones after them.
           if (taken && !["succeeded", "partial"].includes(row.status))
-            state = endPictures(state);
+            state = endPictures(state, s.production.subjects);
           // One without a result yet stays in its lane: a later Run takes it in, unless the
           // Manager reconciles it first.
           if (taken && !["succeeded", "partial", "failed"].includes(row.status))
@@ -1691,7 +1695,7 @@ export function bookletExchangeToolV2(deps: {
         isObj(state.pictures) &&
         (state.pictures.runId !== authorized._id || request.decision)
       )
-        state = endPictures(state);
+        state = endPictures(state, s.production.subjects);
 
       // The artifacts a service writes are indexed before it when index lacks them (P5).
       const expanded = withAppIndexes(
@@ -1763,6 +1767,24 @@ export function bookletExchangeToolV2(deps: {
           }));
           outcomes.push({ action: name, status: "refused" });
           continue;
+        }
+        // A picture named by an artifact ID is known by its subject from here on: under the
+        // artifact's ID it never left the undrawn list (#455).
+        if (
+          guardAction === "image-executor" &&
+          childArgs.operation === "prepare" &&
+          Array.isArray(childArgs.items)
+        ) {
+          if (stale) await refresh();
+          childArgs = bySubject(childArgs, s.production.subjects);
+          // One with a saved picture is not undrawn, whatever becomes of this request.
+          if (!drawsAgain(childArgs))
+            state = withoutUndrawn(
+              state,
+              (childArgs.items as unknown[])
+                .flatMap((item) => pictureTargets({ items: [item] }))
+                .filter((id) => pictureSaved(s.production.subjects, id)),
+            );
         }
         // K11: a prepare of several pictures draws its first item now; the others wait in
         // the checkpoint, in order, each under its own callId, and start one by one as the
@@ -1861,6 +1883,12 @@ export function bookletExchangeToolV2(deps: {
             planned?.pending ?? null,
             { appReason: refusedAt.reason },
           ));
+          if (
+            guardAction === "image-executor" &&
+            childArgs.operation === "prepare" &&
+            finishedWork.test(refusedAt.reason)
+          )
+            state = notUndrawn(state, pictureTargets(childArgs));
           refusal = { action: name, reason: refusal!.reason };
           outcomes.push({ action: name, status: "refused" });
           continue;
@@ -2292,7 +2320,7 @@ export function bookletExchangeToolV2(deps: {
         for (;;) {
           if (["pause", "wait"].includes(String(reply.next)) || refusal) {
             // Nothing new is started after a stop; what was not drawn is listed.
-            state = endPictures(state);
+            state = endPictures(state, s.production.subjects);
             if (reply.next !== decides)
               state.lanes = {
                 ...state.lanes,
@@ -3247,7 +3275,7 @@ export function bookletExchangeToolV2(deps: {
           });
         }
         // K12: a picture that is not accepted stops the queued ones, not the other lanes.
-        if (taken && !passed) state = endPictures(state);
+        if (taken && !passed) state = endPictures(state, s.production.subjects);
         if (!info) return;
         const accept = async (version: Obj) => {
           const accepted = await run(
@@ -3266,6 +3294,19 @@ export function bookletExchangeToolV2(deps: {
             { revisionId: version.revisionId },
             accepted,
             accepted,
+          );
+          // An accepted picture is drawn, however it was drawn (#455).
+          state = withoutUndrawn(
+            state,
+            s.production.subjects
+              .filter((subject) =>
+                subject.artifacts.some(
+                  (a) =>
+                    a.id === version.artifactId &&
+                    pictureKinds.includes(a.kind),
+                ),
+              )
+              .map((subject) => subject.id),
           );
           outcomes.push({
             action: "chain:record_acceptance",
@@ -3309,7 +3350,7 @@ export function bookletExchangeToolV2(deps: {
         // A queue belongs to the Run whose decision sent it: a result taken up by a later
         // Run (after a stop, a limit or a creator's change) starts no further picture.
         if ((state.pictures as Obj).runId !== authorized._id) {
-          state = endPictures(state);
+          state = endPictures(state, s.production.subjects);
           return;
         }
         // Each queued picture runs under its own index, the same on a rerun: when the
@@ -3331,6 +3372,8 @@ export function bookletExchangeToolV2(deps: {
           ({ state, refusal } = refuse(state, "service", args, null, {
             appReason: refusedAt.reason,
           }));
+          if (finishedWork.test(refusedAt.reason))
+            state = notUndrawn(state, pictureTargets(args));
           refusal = { action: "chain:image-executor", reason: refusal!.reason };
           outcomes.push({ action: "chain:image-executor", status: "refused" });
           return;
@@ -3351,7 +3394,7 @@ export function bookletExchangeToolV2(deps: {
               targetIds: [args, ...rest].flatMap(pictureTargets),
             },
           });
-          state = endPictures(state);
+          state = endPictures(state, s.production.subjects);
           return;
         }
         if (stale) await refresh();
@@ -3509,7 +3552,7 @@ export function bookletExchangeToolV2(deps: {
               Array.isArray(state.pictures.queue) && state.pictures.queue.length
             )))
       )
-        state = endPictures(state);
+        state = endPictures(state, s.production.subjects);
       state = fitCheckpoint(p.checkpointVersion, fence, state);
       const closed = await timed("close", () =>
         bookletRepositoryV2(bound, actor, undefined, {
@@ -4573,6 +4616,10 @@ function childCarry(request: string, fence: number | null | undefined) {
     fence: fence ?? undefined,
   });
 }
+type PictureSubjects = {
+  id: string;
+  artifacts: { id: string; kind: string; currentRevisionId?: string | null }[];
+}[];
 /** The subjects a queued picture names. */
 function pictureTargets(args: Obj): string[] {
   const item =
@@ -4582,6 +4629,31 @@ function pictureTargets(args: Obj): string[] {
     : typeof item.targetId === "string"
       ? [item.targetId]
       : [];
+}
+
+/** A prepare's arguments with each target its subject's ID where it names an artifact. */
+function bySubject(args: Obj, subjects: PictureSubjects): Obj {
+  const known = (id: unknown) =>
+    subjects.some((subject) => subject.id === id)
+      ? id
+      : (subjects.find((subject) => subject.artifacts.some((a) => a.id === id))
+          ?.id ?? id);
+  return {
+    ...args,
+    items: (args.items as unknown[]).map((item) =>
+      isObj(item)
+        ? {
+            ...item,
+            ...(item.targetId === undefined
+              ? {}
+              : { targetId: known(item.targetId) }),
+            ...(Array.isArray(item.targetIds)
+              ? { targetIds: [...new Set(item.targetIds.map(known))] }
+              : {}),
+          }
+        : item,
+    ),
+  };
 }
 
 /** K11: the undrawn list without the targets a prepare draws now. */
@@ -4594,15 +4666,45 @@ function withoutUndrawn(state: Obj, targets: string[]) {
   return next;
 }
 
+/** Whether a prepare asks for a picture to be made again: a change or a correction. */
+function drawsAgain(args: Obj) {
+  return (
+    args.intent === "revise" ||
+    (isObj(args.registration) && isObj(args.registration.correction))
+  );
+}
+
+/** Whether the subject has a saved picture, accepted or not. */
+function pictureSaved(subjects: PictureSubjects, id: string) {
+  return subjects.some(
+    (subject) =>
+      subject.id === id &&
+      subject.artifacts.some(
+        (a) => pictureKinds.includes(a.kind) && !!a.currentRevisionId,
+      ),
+  );
+}
+
+/** A picture refused because it is already made and accepted is not undrawn: listed, the
+ * prompt has the Manager send it again, to be refused again until the book pauses (#455). */
+function notUndrawn(state: Obj, targets: string[]) {
+  const next = withoutUndrawn(state, targets);
+  return isObj(next.pictures)
+    ? { ...next, pictures: { ...next.pictures, current: null } }
+    : next;
+}
+
 /**
  * K11: end a picture queue. The picture being drawn, unless it was accepted, and the
- * queued ones are shown to the Manager as `checkpoint.undrawn`.
+ * queued ones are shown to the Manager as `checkpoint.undrawn`. One that has a saved
+ * picture is listed only when it was sent to be made again (#455).
  */
-function endPictures(state: Obj) {
+function endPictures(state: Obj, subjects: PictureSubjects) {
   const pictures = isObj(state.pictures) ? state.pictures : {};
   const queue = Array.isArray(pictures.queue) ? pictures.queue : [];
   const next: Obj = { ...state };
   delete next.pictures;
+  const again = isObj(pictures.shared) && drawsAgain(pictures.shared);
   const targets = [
     // A drawn picture (its Generate registered) is the app's to keep, save, review or
     // recover: only one never drawn, or refused before its Generate, is listed.
@@ -4610,7 +4712,7 @@ function endPictures(state: Obj) {
       ? pictures.current.map(String)
       : []),
     ...queue.filter(isObj).flatMap(pictureTargets),
-  ];
+  ].filter((id) => again || !pictureSaved(subjects, id));
   // Pictures an earlier queue left undrawn, and not sent again, stay listed first.
   const earlier = Array.isArray(state.undrawn) ? state.undrawn.map(String) : [];
   const all = [...new Set([...earlier, ...targets])];

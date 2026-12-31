@@ -210,7 +210,9 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   pause, the time budget, a new decision or a new Run ends the queue (a stop takes no step
   and leaves it to the next Run). The Manager's context then lists as `checkpoint.undrawn`
   only the pictures whose Generate never ran or was refused, and the prompt tells it to send
-  them again; a drawn picture is never listed, so it is never paid for twice. One prepare
+  them again; a drawn picture is never listed, so it is never paid for twice. The list holds
+  subject IDs, whichever ID the Manager named, and a picture already saved stays on it only
+  while a change or correction of it was refused and is still to do (#455). One prepare
   never spans a stage lock or a creator checkpoint. Each picture is still its own Prepare,
   Generate, retention, save and review, so cost per picture is unchanged.
 - **Page references (K10).** For a page the app adds the layout and the reference pictures of

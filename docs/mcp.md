@@ -1066,7 +1066,10 @@ imported.
   whose Generate never ran or was refused; a drawn one (its Generate registered) is the
   app's to keep, save, review or recover, like any picture. Undrawn targets not sent again
   stay listed; a prepare removes only the ones it draws, once its step passes the guard (a
-  prepare refused at its fill or guard leaves the list as it was). More than that, two items for
+  prepare refused at its fill or guard leaves the list as it was). A subject with a saved
+  picture is the exception (#455): new work for it, an acceptance, or a refusal that says the
+  work is already made takes it off the list, and it is added only when a change or a
+  correction of it was not drawn. More than that, two items for
   one subject or a subject sent twice is refused before anything runs.
 - **Pictures side by side (K12):** a request with `lanes` (1 to 5, the picture lanes the
   Manager package has) lets the exchange dispatch a decision's pictures together. Each
