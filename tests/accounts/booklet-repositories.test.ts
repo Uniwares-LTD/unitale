@@ -5193,6 +5193,92 @@ test("booklet repositories preserve embedded identities and transactional bounda
       },
     );
     await t.test(
+      "duplicate succeeded non-reviewer work warns not to repeat and names accepted current targets (#271)",
+      async () => {
+        const f = await managerFixture();
+        const work = {
+          callId: "prep-once",
+          runId: "run-1",
+          actionKey: fingerprint("prep-once-action"),
+          requestHash: fingerprint("prep-once-request"),
+          service: "image-executor" as const,
+          operation: "prepare",
+          category: "nonPaid" as const,
+          targetIds: ["story-v2"],
+          sources: [f.source],
+        };
+        await f.write((m) =>
+          f.v2.registerWork("production-v2", { ...m, ...work }),
+        );
+        await f.write((m) =>
+          f.v2.dispatchWork("production-v2", {
+            ...m,
+            callId: work.callId,
+            requestHash: work.requestHash,
+          }),
+        );
+        await f.write((m) =>
+          f.v2.recordWorkOutcome("production-v2", {
+            ...m,
+            callId: work.callId,
+            status: "succeeded",
+            retryable: false,
+            evidenceIds: ["prep-done"],
+          }),
+        );
+        // Before acceptance: warns not to repeat and notes latest may differ; no read_document hint.
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-twice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\)\. Move on to the next open step in context; latest may show a different work\./,
+            );
+            assert.doesNotMatch(msg, /read_document/);
+            return true;
+          },
+        );
+        // After acceptance: names the target that already has an accepted current version.
+        await f.db.collection("bookletProductions").updateOne(
+          { _id: "production-v2" as never },
+          {
+            $set: {
+              "subjects.$[].artifacts.$[a].acceptedRevisionId":
+                f.source.revisionId,
+              "subjects.$[].artifacts.$[a].currentRevisionId":
+                f.source.revisionId,
+            },
+          },
+          { arrayFilters: [{ "a.id": "story-v2" }] },
+        );
+        await assert.rejects(
+          f.write((m) =>
+            f.v2.registerWork("production-v2", {
+              ...m,
+              ...work,
+              callId: "prep-thrice",
+            }),
+          ),
+          (err: unknown) => {
+            const msg = String((err as Error)?.message ?? "");
+            assert.match(
+              msg,
+              /Do not repeat this request: this exact work already ran as prep-once \(succeeded\), and story-v2 already has an accepted current version\. Move on to the next open step in context; latest may show a different work\./,
+            );
+            assert.doesNotMatch(msg, /read_document/);
+            return true;
+          },
+        );
+      },
+    );
+    await t.test(
       "correction allowances survive invocation changes and exclude technical retries",
       async () => {
         const f = await managerFixture();

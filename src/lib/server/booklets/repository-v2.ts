@@ -2084,7 +2084,22 @@ export function bookletRepositoryV2(
                   onlyAskedForInput(previous.resultPayload)
                   ? `Ask the creator for what is missing: ${previous.callId} made nothing, it only asked for input, and this is the same request. Send it again only with something new in it, such as their answer in the item's instruction.`
                   : ["succeeded", "partial"].includes(previous.status)
-                    ? `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it${previous.service === "quality-reviewer" ? ", or mark a deliberate repeat review with constraints.attempt" : ""}.`
+                    ? (() => {
+                        if (previous.service === "quality-reviewer")
+                          return `Reuse the existing result: this exact work already ran as ${previous.callId} (${previous.status}); read it instead of repeating it, or mark a deliberate repeat review with constraints.attempt.`;
+                        const accepted = p.subjects
+                          .flatMap((s) => s.artifacts)
+                          .filter(
+                            (a) =>
+                              value.targetIds.includes(a.id) &&
+                              a.acceptedRevisionId !== null &&
+                              a.acceptedRevisionId === a.currentRevisionId,
+                          )
+                          .map((a) => a.id);
+                        return accepted.length
+                          ? `Do not repeat this request: this exact work already ran as ${previous.callId} (${previous.status}), and ${accepted.join(", ")} already ${accepted.length === 1 ? "has" : "have"} an accepted current version. Move on to the next open step in context; latest may show a different work.`
+                          : `Do not repeat this request: this exact work already ran as ${previous.callId} (${previous.status}). Move on to the next open step in context; latest may show a different work.`;
+                      })()
                     : `Reconcile existing work, or reuse it, before retrying: ${previous.callId} is ${previous.status}.`,
               );
             // The app decides what is a retry: the same request as failed work retries it,
