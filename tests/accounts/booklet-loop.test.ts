@@ -19,6 +19,10 @@ import {
   exchangeBudget,
   pictureLanes,
 } from "../../src/lib/server/booklets/exchange-v2";
+import {
+  readerMissingRefusal,
+  readerNeeded,
+} from "../../src/lib/server/booklets/reader-v2";
 import { withPictureLanes } from "./booklet-picture-lanes";
 import { productionV2Schema } from "../../src/lib/server/booklets/documents-v2";
 import { revisionV2Schema } from "../../src/lib/server/booklets/documents-v2";
@@ -2606,6 +2610,144 @@ test("Manager package 0.4.0 loop journeys", async (t) => {
           await executionLimits({
             maxTextCalls: p.creativeConfigSnapshot.execution.maxTextCalls,
           });
+        }
+      },
+    );
+    await named(
+      "a new book says how old the child is before any paid work: from the idea, or by one question (#455)",
+      async () => {
+        const works = () => db.collection("bookletWork").countDocuments({});
+        const fresh = async (idea: string, extra: object = {}) => {
+          await reset();
+          await db.collection("bookletProductions").updateOne(
+            { _id: "production" as never },
+            {
+              $set: {
+                "brief.audience": "Not stated",
+                "brief.idea": idea,
+                ...extra,
+              },
+            },
+          );
+        };
+        const concept = async (reader?: string, callId = "reader-concept") => {
+          const [action] = await service(
+            "story-planner",
+            "concept",
+            "concept",
+            [],
+            { instruction: "Propose the concept." },
+            { callId },
+          );
+          return [
+            indexed("concept", "concept"),
+            { ...action, ...(reader ? { reader } : {}) },
+          ];
+        };
+        const sent = async () =>
+          (await db
+            .collection("bookletWork")
+            .findOne({ service: "story-planner" }))!.requestPayload;
+        const reader = async () => (await production()).checkpoint?.reader;
+        await fake(true);
+        try {
+          // The idea says it: its words are kept and reach the specialist; no question.
+          await fresh("A lantern trail, for my six\u2011year\u2011old.");
+          noRefusals(
+            await journey({
+              decisions: [() => concept("My six-year-old"), pause],
+            }),
+          );
+          assert.deepEqual(await reader(), {
+            from: "idea",
+            text: "My six-year-old",
+          });
+          const request = await sent();
+          assert.equal(request.constraints.brief.audience, "My six-year-old");
+          assert.equal("reader" in request, false);
+          assert.equal((await production()).brief.audience, "Not stated");
+
+          // A Manager that knows nothing of the rule is told once, with nothing paid, asks,
+          // and the answer settles it; its later work names nobody.
+          await fresh("A fox learns to whistle in the rain.");
+          const part = {
+            ...choice(
+              "reader",
+              "single",
+              "How old is the child? It decides the words.",
+              ["2 to 4", "5 to 7", "8 to 10"],
+              true,
+            ),
+          };
+          let paidBefore = -1;
+          const told = await journey({
+            decisions: [
+              () => concept(),
+              async () => {
+                paidBefore = await works();
+                return question([part]);
+              },
+              // Only the service again: the index before it stood.
+              async () =>
+                (await concept(undefined, "reader-concept-2")).slice(1),
+              pause,
+            ],
+            answers: [picked(["o2"])],
+          });
+          assert.equal(paidBefore, 0);
+          // A failed check inside a decision reads as a lost answer, so the prompts are read here.
+          // All of it: the prompt has no rule of its own for this.
+          assert.ok(
+            told.prompts[1].text.includes(
+              JSON.stringify(readerMissingRefusal).slice(1, -1),
+            ),
+          );
+          assert.match(told.prompts[3].text, /answered: \\?"5 to 7/);
+          assert.deepEqual(
+            told.replies
+              .filter((r) => r.refusal)
+              .map((r) => r.refusal.reason.slice(0, 60)),
+            ["Refused story-planner: Say how old the child is before any w"],
+          );
+          assert.equal((await reader()).text, "5 to 7");
+          assert.match(
+            (await sent()).constraints.brief.audience,
+            /answered: "5 to 7"\. Where that gives no age, write for ages 4 to 8/,
+          );
+
+          // An answer without an age settles it too: the book is never stuck.
+          await fresh("A fox learns to whistle in the rain.");
+          const silent = await journey({
+            decisions: [
+              question([part]),
+              () => concept(undefined, "reader-concept-3"),
+              pause,
+            ],
+            answers: [picked([], "I'd rather not say")],
+          });
+          noRefusals(silent);
+          assert.equal((await reader()).text, "I'd rather not say");
+
+          // Words the creator never wrote are refused before anything is paid.
+          await fresh("A fox learns to whistle in the rain.");
+          const invented = await journey({
+            decisions: [() => concept("a five-year-old"), pause],
+          });
+          assert.match(
+            String(invented.replies.find((r) => r.refusal)?.refusal.reason),
+            /Copy "reader" word for word/,
+          );
+          assert.equal(await works(), 0);
+          assert.equal(await reader(), undefined);
+
+          // A new version of a finished book is not asked.
+          await fresh("A fox learns to whistle in the rain.", {
+            sourceProductionId: "an-earlier-version",
+          });
+          assert.equal(readerNeeded(await production(), {}, []), false);
+        } finally {
+          await fake(false);
+          await reset();
         }
       },
     );

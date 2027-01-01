@@ -970,7 +970,10 @@ imported.
   Usage, state, fences, indexes, work, assessments, brief and configuration are never
   trimmed, so a context they alone keep over the cap carries `contextOverCap: true`.
   A new brief stores its audience as `Not stated`; what to ask stays the package's
-  decision (D22). They take up to four
+  decision (D22). The first `service` action of a new book must carry `reader`, the creator's exact
+  words from the idea or an answer that say how old the child is, unless the `reader` question is
+  answered; otherwise it is refused before anything is paid (ADR 0002). That refusal is the only place the
+  Manager learns this. The app also accepts `reader` on the item or its input, removes it from the request and shows the words as the brief's audience. They take up to four
   reads after the transaction, in parallel, each only when there is something to find. The next child's reference originals follow
   as MCP image blocks, in request order. The tool never answers with an MCP error once
   the Run is authorized: an invalid request, a changed resend, a stale fence, a reply

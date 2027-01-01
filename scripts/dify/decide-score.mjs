@@ -1,7 +1,7 @@
 // Replays the decide corpus on staging Dify and scores the answers (#64, checkpoint 4 and P5 of
 // docs/features/booklet-generation/responsiveness-plan.md). Each replayed context is one
 // paid model call: it needs the owner's approval for paid decision replays and counts
-// against their cap of 2,000 calls (800 until 2026-12-20, 900 then 1,000 until 2026-12-21; 2,000 for #271), kept in output/decide-replay-ledger.json (git-ignored;
+// against their cap of 2,275 calls (800 until 2026-12-20, 900 then 1,000 until 2026-12-21; 2,000 for #271; 2,275 for #455), kept in output/decide-replay-ledger.json (git-ignored;
 // run from the checkout that holds it, or the cap is not seen).
 //
 // Run it as: node --conditions=react-server --import tsx scripts/dify/decide-score.mjs ...
@@ -22,7 +22,7 @@
 //       saves the replay app's draft for each prompt, then replays and scores
 //
 // selection: --ids id,id  or  --limit N  (default: every context);
-//            --cases corpus|audience|rules|corrections|all  (default corpus: the recorded contexts;
+//            --cases corpus|audience|reader|rules|corrections|all  (default corpus: the recorded contexts;
 //            audience: the cases for a brief that says "Not stated"; rules: unaccepted story
 //            work, cut excerpts and a button answer (#271); corrections: used-up
 //            corrections and the creator's answers to them (#251, #271); all: every set)
@@ -45,6 +45,7 @@ import { api } from "./dify.mjs";
 import { median } from "./decide-scoring.mjs";
 import {
   audienceCases,
+  readerCases,
   contextRuleCases,
   correctionCases,
   judge,
@@ -52,7 +53,7 @@ import {
 } from "./decide-requests.ts";
 
 const NAME = "Unitale decide replay [staging]";
-const CAP = 2000;
+const CAP = 2275;
 // DECIDE_LEDGER points a run from another checkout at the ledger that holds the real count.
 const LEDGER = process.env.DECIDE_LEDGER ?? "output/decide-replay-ledger.json";
 const CORPUS = "tests/booklet-compat/fixtures/decide-corpus.json";
@@ -87,12 +88,19 @@ async function models() {
 const tokens = (text) => Math.ceil(text.length / 4);
 const selectedContexts = () => {
   const cases = value("--cases") ?? "corpus";
-  if (!["corpus", "audience", "rules", "corrections", "all"].includes(cases))
-    throw new Error("--cases is corpus, audience, rules, corrections or all");
+  if (
+    !["corpus", "audience", "reader", "rules", "corrections", "all"].includes(
+      cases,
+    )
+  )
+    throw new Error(
+      "--cases is corpus, audience, reader, rules, corrections or all",
+    );
   const corpus = JSON.parse(readFileSync(CORPUS, "utf8")).contexts;
   const all = [
     ...(["corpus", "all"].includes(cases) ? corpus : []),
     ...(["audience", "all"].includes(cases) ? audienceCases(corpus) : []),
+    ...(["reader", "all"].includes(cases) ? readerCases(corpus) : []),
     ...(["rules", "all"].includes(cases) ? contextRuleCases(corpus) : []),
     ...(["corrections", "all"].includes(cases) ? correctionCases(corpus) : []),
   ];
@@ -434,6 +442,7 @@ async function rescore(file) {
     [
       ...corpus,
       ...audienceCases(corpus),
+      ...readerCases(corpus),
       ...contextRuleCases(corpus),
       ...correctionCases(corpus),
     ].map((c) => [c.id, c]),
