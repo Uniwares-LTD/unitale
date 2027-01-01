@@ -11,6 +11,7 @@ import {
   type BookletTurn,
 } from "../src/project/booklets/turn-contract";
 import { rawResponseText } from "../src/lib/contracts/runs";
+import { galleryChoiceIds } from "../src/project/booklets/style-gallery";
 
 const target = {
   artifactId: "story",
@@ -385,4 +386,65 @@ test("a turn asks up to four independent questions, and one reply answers each i
     ),
     null,
   );
+});
+
+test("a gallery turn offers the app's style catalog and takes one id, the director or a typed style (#257)", () => {
+  const gallery = {
+    type: "gallery",
+    prompt: "Which style should the pictures have?",
+  };
+  assert.equal(galleryChoiceIds.length, 10);
+  assert.equal(new Set(galleryChoiceIds).size, 10);
+  assert.ok(
+    bookletTurnSchema.safeParse({
+      version: 1,
+      parts: [{ type: "prose", text: "Now the look." }, gallery],
+    }).success,
+  );
+  // The Manager sends only the prompt: options, an empty prompt or extra keys are refused.
+  for (const part of [
+    { ...gallery, prompt: " " },
+    { ...gallery, options: [] },
+    { type: "gallery" },
+  ])
+    assert.equal(
+      bookletTurnSchema.safeParse({ version: 1, parts: [part] }).success,
+      false,
+    );
+  // The single interactive part of its turn, like a style choice or approval.
+  for (const parts of [
+    [gallery, gallery],
+    [gallery, question("single")],
+    [gallery, { type: "approval", target, subject: "the outline" }],
+  ])
+    assert.equal(
+      bookletTurnSchema.safeParse({ version: 1, parts }).success,
+      false,
+    );
+  const asked = turn(gallery);
+  for (const id of ["director", "clay", "manga", "black-and-white"])
+    assert.equal(checkReply(asked, answer([id])).ok, true, id);
+  assert.equal(
+    checkReply(asked, answer([], "Pastel crayons, please")).ok,
+    true,
+  );
+  assert.equal(checkReply(asked, answer(["clay"], "but brighter")).ok, true);
+  assert.deepEqual(checkReply(asked, answer(["pixel-art"])), {
+    ok: false,
+    reason: "offered-only",
+  });
+  assert.deepEqual(checkReply(asked, answer(["clay", "manga"])), {
+    ok: false,
+    reason: "choose-one",
+  });
+  assert.deepEqual(checkReply(asked, answer([])), {
+    ok: false,
+    reason: "choose-one",
+  });
+  assert.deepEqual(checkReply(asked, { version: 1, kind: "approve", target }), {
+    ok: false,
+    reason: "answer-question",
+  });
+  // No revision is shown: the samples are app files, not retained assets.
+  assert.deepEqual(turnReferences(asked), []);
 });

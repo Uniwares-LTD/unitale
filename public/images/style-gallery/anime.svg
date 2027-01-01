@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="480" height="480">
+<!-- Stand-in sample for the "anime" style (issue 257): same scene, own palette. Replace with real art. -->
+<defs>
+<filter id="b"><feGaussianBlur stdDeviation="0"/></filter>
+<filter id="g"><feGaussianBlur stdDeviation="2.5" result="x"/><feMerge><feMergeNode in="x"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<pattern id="d" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#000"/></pattern>
+</defs>
+<rect width="100" height="100" fill="#7fb8ff"/>
+<g filter="url(#b)">
+<circle cx="70" cy="28" r="13" fill="#ffffff" stroke="#1d3d8f" stroke-width="1.6"/>
+<path d="M0 72 Q30 55 55 70 T100 66 V100 H0Z" fill="#4fbf7a" stroke="#1d3d8f" stroke-width="1.6"/>
+<circle cx="34" cy="62" r="7" fill="#ffffff" stroke="#1d3d8f" stroke-width="1.4"/>
+<rect x="29" y="68" width="10" height="14" rx="4" fill="#1d3d8f"/>
+</g>
+</svg>
