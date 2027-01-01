@@ -51,8 +51,8 @@ the only content checks. Planned:
 
 - The rules in the specialists' and the Quality Reviewer's prompts, for text and pictures, and
   the age question in the Manager's prompt, in the next prompt edit of #271 and its replay.
-- The app's refusal of paid story work until the age is settled, with the age question (#455): built
-  on 2026-12-31, not released yet.
+- The app's refusal of paid story work until the age is settled, with the age question (#455): live
+  on staging since 2027-01-01.
 - Test cases for both sides: ideas that break a rule, and gently scary stories that must pass.
 - A separate app fix, so a provider's refusal of content is recognised and not reported as a
   lost result.

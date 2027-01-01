@@ -29,72 +29,30 @@ and the adapter; the table does not require unrelated suites for every task.
 - [Child-safety policy](decisions/0002-child-safety-policy.md): what a booklet may contain, who
   it is for, and when the Manager asks for the age (ADR 0002).
 
-- [Pre-launch decisions](features/booklet-generation/prelaunch-decisions.md) own the
-  accepted MVP creator-journey choices, starting revision values and Real/Fake
-  test-mode decisions (issues #41 and #59, and Unibase issue #86).
-- [Booklet requirements](features/booklet-generation/prd.md) and
-  [delivery plan](features/booklet-generation/implementation-plan.md) own the accepted
-  product contract and cross-repository dependencies. Its
-  [delivery map](features/booklet-generation/implementation-plan.md#issue-10-deliverables-and-dependency-map)
-  owns checkpoint progress, estimates and the resume point. Its
-  [post-import design mapping](features/booklet-generation/implementation-plan.md#refreshed-baseline-and-design-handoff-2026-11-21)
-  records the design-reference adoption and merge evidence. Its
-  [retry/reconciliation policy](features/booklet-generation/implementation-plan.md#action-retries-and-automatic-reconciliation)
-  owns accepted defaults and recovery semantics.
-  [Workflow package design](features/booklet-generation/workflow-design.md) owns
-  issue #10's accepted Manager/app/service boundaries, integration gap assessment and
-  open contract decisions. It distinguishes the target from current application code.
-  The [candidate package](features/booklet-generation/workflow-package/README.md)
-  contains readable native Dify YAML, essential inline checks and source provenance;
-  its [integration handoff](features/booklet-generation/workflow-package/integration-handoff.md)
-  records implemented local boundaries and the remaining provider acceptance checks.
-  Official provider plugins are configuration dependencies; no custom provider package
-  or workflow authoring framework is delivered. Target capabilities remain pending.
-  The handoff also links the bounded offline-tested upstream patch for demonstrated
-  official-plugin gaps, plus isolated test-build evidence and verified cleanup.
-  The upstream PR is withdrawn. The handoff owns accepted SDK retry/default-timeout/alias
-  tradeoffs; reuse installed shared providers unchanged. Local builds are optional
-  historical remediation, not delivery prerequisites or official releases.
-  [Booklet responsiveness](features/booklet-generation/response-times.md) owns the
-  accepted interaction-time targets, responsiveness requirements and decisions, the
-  measured baseline and the transport probe (#64).
-  [Booklet responsiveness plan](features/booklet-generation/responsiveness-plan.md)
-  owns the checkpoints that implement it, with its status table and the rules for
-  unattended work; [its history](features/booklet-generation/responsiveness-history.md)
-  holds the dated build diary.
-  [Booklet package review](features/booklet-generation/package-review.md) records the
-  conflicts and gaps between the built #64 package and its documents, and the plan to
-  close them.
-  [Real journeys 1 to 4](features/booklet-generation/journeys-1-4.md) records what the four
-  real staging books showed and which fix each failure led to.
-  [Real journey 5](features/booklet-generation/journey-5.md) records the fifth real book,
-  "The Fox and the Lantern", the fixes it led to and what it left unverified.
-  [Values the booklet models produce](features/booklet-generation/model-values.md)
-  classifies every value the Manager and the specialists produce, what happens when one
-  is wrong, and the refusal baseline behind the plan's model-value slices.
-  [First-package specification](features/booklet-generation/workflow-package-spec.md)
-  owns the detailed operation mapping, proposed contracts, configuration inputs and
-  app/MCP/UI change inventory for generating the seven workflows.
-  The delivery plan's 01-12 checkpoints own issue #10 sequencing, per-gap coverage,
-  exact validation commands and implementation/publication/paid-acceptance gates.
-  01-06 deliver a candidate package before application changes; 07-12 are gated
-  application integration and staging acceptance. Its execution procedure owns slice
-  order, two-pass review, evidence/resume records and dependency reassessment.
-  The model docs own the opt-in v2 storage contract. The provider handoff links back to
-  the delivery map for application progress.
-  [Implementation-readiness audit](features/booklet-generation/workflow-design.md#implementation-readiness-audit)
-  maps A01-A22 to selected technical resolutions and their remaining verification gates.
-  The package specification owns the wire/storage/transport/recovery/UI details;
-  design closure is distinct from G implementation gaps and E1-E6 runtime evidence.
-  [Contract compatibility](features/booklet-generation/contracts.md) describes the
-  opt-in v1 schemas and the distinction between shape validation and service authorization.
-  [Model review](features/booklet-generation/model.md) owns the accepted document boundaries, nested JSON example, diagrams and implemented lifecycle/media boundaries;
-  Unitale repositories and schemas live in `src/lib/server/booklets`;
+- Booklet documents, current. Read these first:
+  - [Response times and decisions](features/booklet-generation/response-times.md): targets, and decisions D1 to D23,
+    such as what the app and the Manager each decide (D22).
+  - [Requirements](features/booklet-generation/prd.md) (R01 to R14) and [pre-launch decisions](features/booklet-generation/prelaunch-decisions.md)
+    (creator journey, revision values, Real/Fake test modes).
+  - [Workflow package](features/booklet-generation/workflow-package/README.md): the seven Dify workflows, the Manager
+    package and its authoring rules.
+  - [Model guide](features/booklet-generation/model.md): stored records, JSON example, diagrams and lifecycle/media
+    boundaries. [Model values](features/booklet-generation/model-values.md): what each model produces and what happens
+    when it is wrong. [Contracts](features/booklet-generation/contracts.md): v1 and v2 compatibility.
+  - [Child's age](features/booklet-generation/child-age-plan.md): the rule before paid story work, and its replays.
+  - [Package review](features/booklet-generation/package-review.md): gaps still open, and each staging fault with its fix.
+  - [Priced changes](features/booklet-generation/priced-change-plan.md): draft plan, not built.
+- Booklet documents, design and history. They explain why; they do not set current work:
+  - Issue #10: [workflow design](features/booklet-generation/workflow-design.md), [package specification](features/booklet-generation/workflow-package-spec.md),
+    [integration handoff](features/booklet-generation/workflow-package/integration-handoff.md) (naming, bindings, provider
+    tradeoffs), [delivery plan](features/booklet-generation/implementation-plan.md) and [package history](features/booklet-generation/workflow-package/history.md).
+  - Issue #64: [responsiveness plan](features/booklet-generation/responsiveness-plan.md) and [diary](features/booklet-generation/responsiveness-history.md).
+  - Real staging books: [journeys 1 to 4](features/booklet-generation/journeys-1-4.md) and [journey 5](features/booklet-generation/journey-5.md).
+- Booklet code. Repositories and schemas live in `src/lib/server/booklets`;
   [v2 content boundaries](../src/project/booklets/contracts-v2.ts) and the
   [v2 repository](../src/lib/server/booklets/repository-v2.ts) are opt-in 07 work,
   preserving strict v1 readers and records. V2 work, scoped assessments and Manager
-  acceptance use project-owned collections and the index-only 0004 migration; trusted
-  runtime/tool wiring is locally verified through 09.6; target execution remains pending.
+  acceptance use project-owned collections and the index-only 0004 migration.
   `src/project/booklets/extension.ts` and `server.ts` own registration.
   Checkpoint 10's private application facade is `src/lib/server/booklets/application.ts`
   (tested by `npm run test:booklet-application`); its client-safe commands/DTOs are
@@ -236,7 +194,7 @@ and the adapter; the table does not require unrelated suites for every task.
 - [UI](../src/components) and [design system](design-system.md) own reusable primitives and interaction.
   The [upstream design-system adoption plan](features/design-system-adoption/implementation-plan.md) and its
   [delta ledger](features/design-system-adoption/delta-ledger.md) retain Unibase issue #53's history,
-  not Unitale acceptance. Unitale's import state belongs in the [implementation plan](implementation-plan.md).
+  not Unitale acceptance. Unitale's import state is in the [implementation history](implementation-history.md).
 - [Server modules](../src/lib/server) own authorization, persistence, provider adapters and workers;
   [service contracts](services.md) define ownership, quotas and transaction boundaries.
 - Runs module, story-panel sample: [image renewal](../src/lib/server/runs/image-renewal.ts) verifies original
@@ -283,7 +241,8 @@ Administration uses English source copy and `src/lib/admin-labels.ts` for data l
 the admin boundary; public-page catalogs remain in `messages/`.
 
 [README](../README.md) owns setup; [architecture](architecture.md) owns current behavior;
-[implementation plan](implementation-plan.md) owns accepted milestones and remaining acceptance.
+[implementation plan](implementation-plan.md) owns current state and open work;
+[implementation history](implementation-history.md) keeps closed milestones and past releases.
 [Deployment](deployment.md) owns application operations, including
 [binary data storage](deployment.md#binary-data-storage), [Redis memory](deployment.md#redis-memory)
 and [environments without a recovery set-up](deployment.md#environments-without-a-recovery-set-up).

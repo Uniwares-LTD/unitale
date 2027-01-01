@@ -1,5 +1,8 @@
 ﻿# Candidate application integration handoff
 
+> **Record of the issue #10 handoff, built and live on staging.** Use it for naming, bindings and the
+> accepted provider tradeoffs. Its gates and next steps are finished.
+
 ## Outcome and scope
 
 Integrate the seven native workflow candidates with Unitale's existing Run and booklet

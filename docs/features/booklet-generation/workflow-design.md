@@ -1,5 +1,8 @@
 # Dify workflow package design
 
+> **Design of issue #10, built and live on staging.** Later decisions win where they differ: see
+> [D22 and the others](response-times.md#decisions-accepted). Current work is in the [implementation plan](../../implementation-plan.md).
+
 ## Outcome
 
 Deliver the seven-workflow package from [issue #10](https://github.com/Uniwares-LTD/unitale/issues/10)

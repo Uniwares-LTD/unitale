@@ -166,12 +166,13 @@ differs from the code, this document is the record.
   completion with stale work, which the app refuses). The other 2 start the concept without
   asking who the book is for when nobody said: the prompt has no rule for it, and the app does
   not stop it. Decided 2026-12-23: the Manager asks for the age
-  ([ADR 0002](../../decisions/0002-child-safety-policy.md)). Not implemented yet.
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md)). Live since
+  2027-01-01 ([record](child-age-plan.md)).
   The review found that `creatorAnswers` left out a change typed on an approval until a newer
   question replaced it, so an older answer could win over a concept revised for that change; the
   app now sends it at once (#331, released 2026-12-23 as `afeb0ebd`). The story planner,
   manuscript, art director and quality reviewer were published after it; the owner then re-registered the Manager (`5fb98439`) and re-provisioned
-  (versions in the [deployment guide](../../deployment.md#current-staging-release)). Not yet
+  (versions in the [release history](../../implementation-history.md#staging-releases-2026-12-21-to-2026-12-27)). Not yet
   tried on a real book, and only the planner's answer rule has run on a live model.
 
 ## Decisions and documents changed to match the code

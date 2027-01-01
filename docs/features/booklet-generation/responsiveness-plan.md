@@ -1,5 +1,9 @@
 # Booklet responsiveness implementation plan
 
+> **Record of issue #64, closed on 2026-12-20.** Frozen: nothing below governs new work. Accepted
+> targets and decisions are in [response times](response-times.md); what was built and what stayed
+> open is in the [package review](package-review.md).
+
 ## Remaining work: the unattended run (from 2026-12-16)
 
 This section governs all work left in issue #64. Where it differs from

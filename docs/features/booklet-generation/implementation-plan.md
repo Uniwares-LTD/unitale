@@ -1,5 +1,8 @@
 # Unitale booklet delivery plan
 
+> **Record of issue #10, closed.** Its checkpoints 01 to 12 are finished; staging acceptance closed on
+> 2026-12-15 (#21). Its delivery map still lists T23 to T28 as open. Current work is in the [implementation plan](../../implementation-plan.md).
+
 ## Contract and decisions
 
 The accepted [R01–R14 PRD](prd.md) and [issue #10 workflow design](workflow-design.md)
@@ -619,7 +622,7 @@ logic; they do not recreate the Dify graph engine or establish creative quality.
 structural tests that stage metadata are labelled separately from connected journeys.
 
 The current candidate identity and check totals are in the
-[candidate README](workflow-package/README.md#current-integration-slice). Final affected
+[candidate README](workflow-package/history.md#current-integration-slice). Final affected
 checks and two same-state checkpoint review passes passed in 09.7, as recorded below.
 The final review found missing product registration and checked policy uniqueness;
 the existing unique policy index already prevents ambiguity, so the proposed extra
@@ -1654,7 +1657,7 @@ Native workflow fixtures provide the separate evidence for YAML and MCP behavior
 #### 11.1 - Baseline and evidence map
 
 - Confirm the issue branch `feature/10-dify-workflow-design`, record the full starting
-  commit, retained Handbook revision, and [workflow package digest](workflow-package/README.md#current-integration-slice).
+  commit, retained Handbook revision, and [workflow package digest](workflow-package/history.md#current-integration-slice).
   The checkpoint starts after `8e21512`, with app evidence at `8fe1837`. Preserve any
   unrelated changes. Start from the existing [10C.5 evidence](#10c5-local-verification-2026-11-23)
   and the fresh prepaid production test in `tests/accounts/booklet-mcp.test.ts`.
@@ -1935,7 +1938,7 @@ selector provenance, two original PNG fixtures and correction-limit scenarios su
 An ignored recovery archive and file/hash inventory were verified before cleanup.
 
 Local candidate checkpoints 01-06 are complete under the revised DSL-first scope.
-The [candidate README](workflow-package/README.md#checkpoint-evidence) records current
+The [candidate README](workflow-package/history.md#checkpoint-evidence) records current
 checks, two clean same-agent review passes per checkpoint and the implementation
 digest. E1-E5 remain open. Authorized no-money staging probes established disposable
 candidate import/readback, native child/files/control and Human Input resume; the

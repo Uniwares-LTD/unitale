@@ -1,5 +1,8 @@
 ﻿# First Dify package specification
 
+> **Specification of issue #10, built and live on staging.** "Proposed" and "pending" below describe
+> November 2026. The [package README](workflow-package/README.md) describes the package as it is now.
+
 ## Outcome
 
 Deliver seven readable Dify workflows and a precise application integration handoff.

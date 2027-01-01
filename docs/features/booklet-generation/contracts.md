@@ -1,5 +1,8 @@
 # Booklet contract compatibility
 
+> **The v2 contract is live on staging.** "Planned" and "pending" below describe the build. The
+> [model guide](model.md) owns the stored records.
+
 This guide describes the existing v1 contract and implementation boundaries.
 The accepted [workflow design](workflow-design.md) changes the target ownership of
 human approvals, quality gates and Manager acceptance, and records the required
