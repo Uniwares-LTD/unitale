@@ -240,6 +240,14 @@ replay comparison; `decide-score.mjs --prompt both` now replays 0.5.0 and 0.6.0.
   for the live prompt the same day. That live prompt scored 83 and 4 on 2026-12-23, so one round
   cannot tell two prompts apart: repeat the cases that differ. Some 0.4.0 labels
   (such as walk #5 and #6) still count a checkpoint question as wrong where the prompt asks for one.
+- **Who the book is for (2026-12-31, #455): not in this prompt.** The app refuses the first service
+  action of a new book without the child's age, and that refusal tells the Manager to send the
+  creator's own words or ask one question with ID `reader`. The same rule in the prompt (23,895
+  characters) made other decisions worse: 83 of 97 acceptable against 88, so it was taken out
+  ([plan](../child-age-plan.md)). Eight cases start just after the refusal (`--cases reader`;
+  `--cases all` is now 105): 22 of 24
+  on 2027-01-01, two with an option ID the app refuses. With
+  the IDs named, 21 of 24: three asked for an age the idea already gave.
 - **A lost answer is asked for again (staging 2026-12-16 to 27, inside 0.6.0).** When a step
   passed the tool time limit, Dify got an error text with no `next`, so `route` failed and the
   whole Run ended. `route` now sends the app's `Tool execution …` text to `resend`, which changes only a
@@ -365,7 +373,7 @@ these rules to any change to the Manager, a specialist or the booklet tools:
   for the whole book and refuses later `story`/`style`/`characters` checkpoints and multi-sample
   `styles` parts until a later creator change clears it. This carries out the creator's own command
   (like Continue); the app still does not decide what to ask.
-  The app enforces only the limits D22 names (the finish choice and, once built, the child's age);
+  The app enforces only the limits D22 names (the finish choice and the child's age);
   another one needs the owner's decision.
   One exception, decided on [#251](https://github.com/Uniwares-LTD/unitale/issues/251): when an item's
   corrections are used up, the app refuses another one with "Ask the creator what to do with this

@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "../foundation/canonical";
 import { bookletOperationsV2 } from "./work-v2";
 import { correctionRootOf } from "./repository-v2";
+import { briefWithReader } from "./reader-v2";
 import { acceptNext, madeFromOlder } from "./staleness-v2";
 
 /**
@@ -428,9 +429,9 @@ export async function fillAction(
  * paused). Also sent with the reviews the app starts itself.
  */
 export function creatorFacts(production: Obj): Obj {
-  const brief = production.brief;
-  if (!isObj(brief)) return {};
   const checkpoint = production.checkpoint;
+  if (!isObj(production.brief)) return {};
+  const brief = briefWithReader(production.brief, checkpoint);
   const answers = [
     ...earlierAnswers(checkpoint?.answered, checkpoint?.humanInteraction),
     ...creatorAnswers(checkpoint?.humanInteraction),

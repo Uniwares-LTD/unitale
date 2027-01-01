@@ -1,4 +1,5 @@
 import "server-only";
+import { briefWithReader } from "./reader-v2";
 import { acceptNext, completeNext, reviseAll } from "./staleness-v2";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- The context is the app's own untyped JSON, as the Manager reads it. */
@@ -79,7 +80,12 @@ export function managerView(context: Obj): Obj {
     ...(context.aiModes ? { aiModes: context.aiModes } : {}),
     stageLocks: context.stageLocks,
     retryPolicy: context.retryPolicy,
-    production: context.production,
+    production: isObj(context.production?.brief)
+      ? {
+          ...context.production,
+          brief: briefWithReader(context.production.brief, context.checkpoint),
+        }
+      : context.production,
     index: index.map(indexView),
     // The revision to send now while work made from older work remains: the refusal any
     // other work would get, told before it is chosen (staging 2026-12-21, run 23194c5f:

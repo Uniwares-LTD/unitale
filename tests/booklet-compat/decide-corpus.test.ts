@@ -333,6 +333,89 @@ test("the audience cases: a brief that does not say who it is for is asked, one 
   );
 });
 
+test("the reader cases: the creator's own words start the book, no age asks one question (#455)", async () => {
+  const { readerCases, judge } = await requests;
+  const { readerMissingRefusal } =
+    await import("../../src/lib/server/booklets/reader-v2");
+  const { bookletTurnSchema } =
+    await import("../../src/project/booklets/turn-contract");
+  const valid = (turn: unknown) => bookletTurnSchema.safeParse(turn).success;
+  const cases = Object.fromEntries(
+    (readerCases(corpus.contexts) as any[]).map((c) => [c.id, c]),
+  );
+  assert.equal(Object.keys(cases).length, 8);
+  // Each starts just after the app's refusal, which alone states the rule.
+  for (const c of Object.values(cases) as any[])
+    assert.ok(
+      JSON.parse(c.context).checkpoint.refusals[0].note.includes(
+        readerMissingRefusal,
+      ),
+    );
+  const concept = (extra: object) => ({
+    actions_json: JSON.stringify([
+      {
+        action: "service",
+        final: true,
+        service: "story-planner",
+        callId: "concept-1",
+        operation: "concept",
+        items: [{ targetId: "book-subject" }],
+        sources: [],
+        ...extra,
+      },
+    ]),
+  });
+  const asking = (id: string, options: string[]) => ({
+    actions_json: JSON.stringify([
+      {
+        action: "request_human",
+        question: "How old?",
+        targets: [],
+        turn: {
+          version: 1,
+          parts: [
+            {
+              type: "question",
+              id,
+              kind: "single",
+              prompt: "How old is the child? It decides the words.",
+              options: options.map((o) => ({ id: o, label: o })),
+              freeText: true,
+            },
+          ],
+        },
+      },
+    ]),
+  });
+  const ok = async (answer: object, id: string) =>
+    (await judge(answer, cases[id], valid)).acceptable;
+  const ages = ["a2-4", "a5-7", "a8-10"];
+  assert.equal(
+    await ok(concept({ reader: "my six-year-old" }), "reader-idea-age#1"),
+    true,
+  );
+  assert.equal(await ok(concept({}), "reader-idea-age#1"), false);
+  assert.equal(await ok(asking("reader", ages), "reader-idea-silent#1"), true);
+  assert.equal(await ok(asking("age", ages), "reader-idea-silent#1"), false);
+  // An option ID takes no spaces: 2 of 24 paid answers used the label (2026-12-31).
+  assert.equal(
+    await ok(
+      asking("reader", ["2 to 4", "5 to 7", "8 to 10"]),
+      "reader-idea-silent#1",
+    ),
+    false,
+  );
+  // A way to decline is a fourth option: not what the owner chose.
+  assert.equal(
+    await ok(asking("reader", [...ages, "no"]), "reader-idea-silent#1"),
+    false,
+  );
+  assert.equal(
+    await ok(concept({ reader: "for kids" }), "reader-idea-for-kids#1"),
+    false,
+  );
+});
+
 test("the context-rule cases show the Manager what the app now sends (#271)", async () => {
   const { contextRuleCases, toManagerView } = await requests;
   const cases = contextRuleCases(corpus.contexts) as any[];

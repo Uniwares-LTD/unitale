@@ -90,6 +90,7 @@ import { assetSource, fakeParts, fakeProductions } from "./call-origins";
 import { readSettings } from "../settings";
 import { accessPermitsSession, accountAccess } from "../store/access";
 import { readWallet } from "../store/credits";
+import { audienceNotStated } from "./reader-v2";
 import { readDefaultBookletPackage } from "./settings";
 import {
   autoContinueShowMs,
@@ -1988,7 +1989,7 @@ export function bookletApplication(
           idea: input.idea,
           // The conversational entry collects only the idea; the brief still requires an
           // audience, and what to ask the owner is the Manager package's decision (D22).
-          audience: "Not stated",
+          audience: audienceNotStated,
           language,
           characters: [],
           locations: [],

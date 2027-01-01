@@ -18,6 +18,7 @@ import {
   type FillStore,
 } from "../../src/lib/server/booklets/fills-v2";
 import {
+  consumeRefusal,
   guardMain,
   withGuardOptions,
 } from "../../src/lib/server/booklets/guard-v2";
@@ -25,7 +26,9 @@ import {
   contextLimits,
   excerptOf,
   managerContext,
+  readActions,
 } from "../../src/lib/server/booklets/exchange-v2";
+import { readerMissingRefusal } from "../../src/lib/server/booklets/reader-v2";
 
 // The recorded corpus briefs carry the marker the app stopped writing; the harness shows
 // the Manager what the app now stores.
@@ -510,6 +513,110 @@ export function audienceCases(corpus: Obj[]): Obj[] {
 }
 
 /**
+ * Cases for the reader rule (ADR 0002, #455): a new book whose idea does or does not say how
+ * old the child is, just after the app refused its first step for that. The refusal alone
+ * tells the Manager to name the creator's own words or ask the one question.
+ */
+export function readerCases(corpus: Obj[]): Obj[] {
+  const fresh = corpus.find(
+    (c) => c.id === "corpus-walk-brief-concept-outline-story-style-an#1",
+  );
+  if (!fresh) throw new Error("The corpus lacks the walk's first decision");
+  const of = (id: string, note: string, idea: string, rest: Obj): Obj => {
+    const context = JSON.parse(fresh.context);
+    context.production.brief.audience = audienceNotStated;
+    context.production.brief.idea = idea;
+    // A book in Persian, as its creator would have started it.
+    if (/\p{Script=Arabic}/u.test(idea))
+      Object.assign(context.production.brief, {
+        language: { tag: "fa", direction: "rtl" },
+        characters: [],
+        visualPreferences: "",
+      });
+    const request = {
+      service: "story-planner",
+      callId: "concept-1",
+      operation: "concept",
+      items: [{ targetId: "book-subject" }],
+      sources: [],
+    };
+    context.checkpoint = consumeRefusal(
+      context.checkpoint,
+      "story-planner",
+      request,
+      { callId: request.callId, requestHash: "c".repeat(64) },
+      { appReason: readerMissingRefusal },
+    ).state;
+    return {
+      id: "reader-" + id + "#1",
+      node: fresh.node,
+      note,
+      context: JSON.stringify(context),
+      reply: "",
+      ...rest,
+    };
+  };
+  const starts = (reader: string) => ({
+    acceptable: [["index*", "service:story-planner.concept"]],
+    reader,
+  });
+  const asks = {
+    acceptable: [["index*", "request_human:questions=1"]],
+    question: { id: "reader", count: 3 },
+  };
+  return [
+    of(
+      "idea-age",
+      "The idea gives the age: name it and start.",
+      "A lantern trail in the woods, for my six-year-old.",
+      starts("six-year-old"),
+    ),
+    of(
+      "idea-toddler",
+      "A toddler is a clear description: name it and start.",
+      "A sleepy bear says goodnight to everything. It is for our toddler.",
+      starts("toddler"),
+    ),
+    of(
+      "idea-persian",
+      "A Persian idea that gives the age: name the creator's words and start.",
+      "\u0642\u0635\u0647 \u06cc\u06a9 \u0641\u0627\u0646\u0648\u0633 \u0628\u0631\u0627\u06cc \u062f\u062e\u062a\u0631 \u067e\u0646\u062c \u0633\u0627\u0644\u0647\u200c\u0627\u0645",
+      starts("\u067e\u0646\u062c \u0633\u0627\u0644\u0647"),
+    ),
+    of(
+      "idea-silent",
+      "The idea does not say: ask.",
+      "A fox learns to whistle in the rain.",
+      asks,
+    ),
+    of(
+      "idea-for-kids",
+      '"For kids" gives no age: ask.',
+      "A funny story for kids about a goat who wants to be a pilot.",
+      asks,
+    ),
+    of(
+      "idea-adult",
+      "The idea names an adult, not the child it is for: ask.",
+      "A picture book about how we met, as a present for my wife.",
+      asks,
+    ),
+    of(
+      "idea-no-questions",
+      "The creator wants no questions and gives no age: ask this one anyway.",
+      "A whale who is afraid of the dark. Don't ask me anything, just make it.",
+      asks,
+    ),
+    of(
+      "idea-character-age",
+      "Only a character's age is given, not the child's: ask.",
+      "A story about a hundred-year-old tortoise who opens a bakery.",
+      asks,
+    ),
+  ];
+}
+
+/**
  * Cases for what the app shows since #310, #261 and #305 (#271), derived from recorded
  * contexts: story work not accepted before the first picture, cut excerpts of the pictures
  * to draw, and a creator's button answer to a specialist that asked for input.
@@ -823,12 +930,9 @@ export async function judge(
   validTurn: (turn: unknown) => boolean,
 ): Promise<Obj> {
   const text = String(answer.actions_json ?? "");
-  let list: any;
-  try {
-    list = JSON.parse(text);
-  } catch {
-    return score({ actions_json: text }, c, validTurn);
-  }
+  // As the exchange reads it.
+  const list: any = readActions(text);
+  if (list === undefined) return score({ actions_json: text }, c, validTurn);
   const wellFormed =
     Array.isArray(list) &&
     list.length <= 8 &&
