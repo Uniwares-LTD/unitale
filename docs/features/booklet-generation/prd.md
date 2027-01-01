@@ -1,23 +1,10 @@
 # Unitale booklet generation requirements
 
-The [workflow design](workflow-design.md) records the accepted issue #10 delivery
-and ownership decisions. It supersedes the earlier application-enforced human/quality
-gates for the target design. Existing T14-T17 code still implements those older guards;
-v1 behavior remains unchanged. The DSL-first local candidate through 06 and local
-v2 storage/runtime integration through 09.7 are implemented and locally reviewed. Current verification is in the candidate README. Creator UI is 10,
-integrated validation 11 and authorized target acceptance 12.
-
-The [A01-A22 technical resolutions](workflow-package-spec.md#technical-resolutions-for-a01-a22)
-and [01-12 checkpoints](implementation-plan.md#issue-10-deliverables-and-dependency-map)
-record workflow-first delivery: complete the candidate package and application-change
-handoff at 06, then require explicit authorization before app implementation at 07.
-Scope B subsequently supplied that authorization; the active goal stops before 10.
-The first phase uses official Dify plugins and native YAML with essential inline code,
-without a custom plugin or Unitale/Unibase runtime changes.
-These checkpoints do not
-mark G implementation gaps or E evidence gates complete. Native MCP image transfer
-replaces the proposed stateful file utility; a lost parent must be reconciled before
-successor admission. These refinements preserve the accepted product boundaries.
+Requirements R01 to R14 for booklet generation. The creator journey is live on staging. PDF,
+sharing and the whole-product items T25 to T28 are still open in the delivery plan. The [workflow design](workflow-design.md) records who owns which decision and replaces the
+earlier rule that the app enforces human and quality gates; v1 records keep their behavior. Later
+decisions are in [response times](response-times.md#decisions-accepted), and the build record is the
+[delivery plan](implementation-plan.md).
 
 ## Outcome and users
 

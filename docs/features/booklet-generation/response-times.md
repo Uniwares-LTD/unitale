@@ -224,7 +224,7 @@ Made by the product owner on 2026-12-11, after the review:
   the Manager (for example the audience on the start form) nor names the questions due.
   The audience may come from the first message or from later context. Since 2026-12-23 the
   Manager must ask for the child's age before paid story work when it is missing
-  ([ADR 0002](../../decisions/0002-child-safety-policy.md); not in the prompt yet). A change
+  ([ADR 0002](../../decisions/0002-child-safety-policy.md); enforced by the app since 2027-01-01, see the boundary below). A change
   to what is asked, or its order, is a Manager package change, never an app change. The
   app stores the brief's audience as the plain value "Not stated" when the start gave
   none; that is data the Manager reads, not a marker that decides a question.
@@ -243,8 +243,9 @@ Made by the product owner on 2026-12-11, after the review:
   names what is out of date and the next step; the Manager sends it. Adding a limit to this list
   needs the owner's decision. The facts are worked out from the saved records, not kept as a
   second copy. Built so far: the finish choice, and the next revision when work was made from an
-  older version (`reviseNext`). Built but not released: the age limit. Not built: naming every next
-  step after a change. See
+  older version (`reviseNext`). The age limit is live on staging since
+  2027-01-01; its refusal also states the question, an exception the owner approved for this one
+  rule. Not built: naming every next step after a change. See
   [PRD R05](prd.md#r05--orchestration-and-human-decisions) and the
   [authoring rules](workflow-package/README.md#authoring-rules-from-staging-acceptance).
 - **D23. A suspension or cancellation does not stop a Run at once** (owner, 2026-12-14).
