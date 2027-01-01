@@ -39,8 +39,10 @@ The Manager still asks every question; the app holds no questioning policy
 decision).
 
 **Amended 2026-12-31 (repository owner, issue #455):** the app refuses paid story work until an
-age, a clear description of the child, or "prefer not to say" is recorded. The Manager still asks
-and records the answer.
+age or a clear description of the child is recorded. The Manager still asks, even when the creator
+wanted no questions, and says why it needs to know. The question offers no "prefer not to say"
+choice; a typed reply that gives no age still means ages 4 to 8
+([plan](../features/booklet-generation/child-age-plan.md)).
 
 ## Implementation status
 
@@ -49,7 +51,8 @@ the only content checks. Planned:
 
 - The rules in the specialists' and the Quality Reviewer's prompts, for text and pictures, and
   the age question in the Manager's prompt, in the next prompt edit of #271 and its replay.
-- The app's refusal of paid story work until the age is settled (#455).
+- The app's refusal of paid story work until the age is settled, with the age question (#455): built
+  on 2026-12-31, not released yet.
 - Test cases for both sides: ideas that break a rule, and gently scary stories that must pass.
 - A separate app fix, so a provider's refusal of content is recognised and not reported as a
   lost result.

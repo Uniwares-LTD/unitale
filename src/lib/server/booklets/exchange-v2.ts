@@ -16,6 +16,12 @@ import { originId } from "./call-origins";
 import { aiModesId } from "./ai-modes";
 import { signalBooklet } from "./signals";
 import {
+  readerAnswered,
+  readerNamed,
+  readerNeeded,
+  takeReader,
+} from "./reader-v2";
+import {
   exchangeCallDb,
   exchangeProduction,
   exchangeTransaction,
@@ -727,7 +733,7 @@ export function bookletExchangeToolV2(deps: {
           ),
           images: [],
         };
-      const actions = decisionActions.safeParse(safeJson(value.decision));
+      const actions = decisionActions.safeParse(readActions(value.decision));
       if (actions.success)
         request.decision = {
           actions: actions.data,
@@ -1665,6 +1671,9 @@ export function bookletExchangeToolV2(deps: {
           answer.response,
         );
         if (nextFinish !== undefined) state.finish = nextFinish;
+        // Who the book is for, asked before any paid work (ADR 0002, #455).
+        const reader = readerAnswered(state.humanInteraction, answer.response);
+        if (reader && !isObj(state.reader)) state.reader = reader;
         const keep = keptOffer(state.humanInteraction);
         if (keep)
           state.kept = boundedKept([
@@ -1830,7 +1839,16 @@ export function bookletExchangeToolV2(deps: {
         // What it cannot fill is refused as the guard refuses: noted, or a pause on a repeat.
         let unfilled: string | null = null;
         const sent = JSON.stringify(childArgs);
+        const { words: readerWords, args: withoutReader } =
+          takeReader(childArgs);
+        if (name === "service") childArgs = withoutReader;
         try {
+          // No paid work before the creator has said who the book is for (ADR 0002, #455).
+          if (name === "service" && readerNeeded(s.production, state, c.work)) {
+            const reader = readerNamed(readerWords, s.production, state);
+            if (typeof reader === "string") throw new FillRefusal(reader);
+            state = { ...state, reader };
+          }
           const prepared = origin === null ? undefined : early.get(origin);
           if (prepared?.error instanceof FillRefusal) throw prepared.error;
           if (!prepared && stale) await refresh();
@@ -4787,6 +4805,14 @@ function queuedPicture(shared: unknown, entry: Obj): Obj {
     if (Array.isArray(entry.targets)) own.registration.targets = entry.targets;
   }
   return own;
+}
+
+/**
+ * The Manager's action list. A list that lacks only its last bracket is read as if it had it
+ * (2 of 97 answers in the paid replay of 2026-12-31): text cut anywhere else still fails.
+ */
+export function readActions(text: string): unknown {
+  return safeJson(text) ?? safeJson(text + "]");
 }
 
 function stored(reply: ExchangeReply): Stored {
